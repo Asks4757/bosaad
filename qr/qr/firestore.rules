@@ -1,0 +1,104 @@
+rules_version = '2';
+
+// قواعد أمان نظام الرصد بالكيو ار
+// قبل اللصق في Firebase: ضع بريدك (بريد المدير) مكان example@gmail.com في الدالة isOwner.
+// يمكن إضافة أكثر من بريد هكذا: ['a@gmail.com', 'b@gmail.com']
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    function isOwner() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in ['example@gmail.com'];
+    }
+
+    function staffDoc() { return get(/databases/$(database)/documents/staff/$(request.auth.uid)); }
+    function hasStaff() { return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)); }
+    function role() { return hasStaff() ? staffDoc().data.role : ''; }
+
+    function isAdmin() { return isOwner() || role() == 'admin'; }
+    function canRecord() { return isAdmin() || role() == 'record'; }
+    function canView() { return canRecord() || role() == 'view'; }
+
+    function str(v, maxLen) { return v is string && v.size() <= maxLen; }
+
+    // ---------- المعلمون وصلاحياتهم ----------
+    // staff/{uid}: name, subject, email, role (pending | view | record | admin | off), createdAt
+    match /staff/{uid} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
+
+      // المعلم يسجّل نفسه «بانتظار الموافقة» فقط، ولا يختار صلاحيته
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'subject', 'email', 'role', 'createdAt'])
+        && request.resource.data.role == 'pending'
+        && str(request.resource.data.name, 80) && request.resource.data.name.size() >= 3
+        && str(request.resource.data.subject, 60)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+
+      // المعلم يعدّل اسمه ومادته فقط. الصلاحية يغيّرها المدير وحده
+      allow update: if (signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'subject'])
+          && str(request.resource.data.name, 80) && request.resource.data.name.size() >= 3
+          && str(request.resource.data.subject, 60))
+        || (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'subject', 'role'])
+          && request.resource.data.role in ['pending', 'view', 'record', 'admin', 'off']
+          && str(request.resource.data.name, 80) && str(request.resource.data.subject, 60));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- الطلاب (المفتاح = رمز الكيو ار) ----------
+    // students/{code}: name, grade, cls, updatedAt  (لا رقم هوية ولا جوال)
+    match /students/{code} {
+      allow read: if canView();
+      allow write: if isAdmin()
+        && code.matches('^[2-9A-Z]{4}-[2-9A-Z]{4}$')
+        && request.resource.data.keys().hasOnly(['name', 'grade', 'cls', 'updatedAt'])
+        && str(request.resource.data.name, 120)
+        && str(request.resource.data.grade, 60)
+        && str(request.resource.data.cls, 20);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- الرصد ----------
+    // entries/{id}: code, type, score, maxScore, note, subject, by, byName, at
+    match /entries/{id} {
+      allow read: if canView();
+
+      allow create: if canRecord()
+        && request.resource.data.keys().hasOnly(['code', 'type', 'score', 'maxScore', 'note', 'subject', 'by', 'byName', 'at'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.code))
+        && request.resource.data.type in ['project', 'excellence', 'behavior', 'academic']
+        && str(request.resource.data.note, 500)
+        && str(request.resource.data.subject, 60)
+        && str(request.resource.data.byName, 80)
+        && (request.resource.data.score == null
+            || (request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= 100))
+        && (request.resource.data.maxScore == null
+            || (request.resource.data.maxScore is number && request.resource.data.maxScore > 0 && request.resource.data.maxScore <= 100))
+        && (request.resource.data.score == null || request.resource.data.maxScore == null
+            || request.resource.data.score <= request.resource.data.maxScore)
+        // الدرجة إلزامية للمشروع والسلوك المتميز، والملاحظة إلزامية للملاحظات
+        && (request.resource.data.type in ['behavior', 'academic']
+            ? request.resource.data.note.size() >= 3
+            : request.resource.data.score != null);
+
+      // لا تعديل. الحذف: صاحب الرصد خلال 24 ساعة، أو المدير
+      allow update: if false;
+      allow delete: if isAdmin()
+        || (canRecord() && resource.data.by == request.auth.uid
+            && request.time < resource.data.at + duration.value(24, 'h'));
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

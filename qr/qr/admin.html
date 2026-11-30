@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>إدارة الرصد</title>
+<link rel="stylesheet" href="common.css">
+</head>
+<body>
+<div class="wrap wide">
+  <header class="top"><h1>إدارة الرصد</h1><div class="who" id="who"></div></header>
+  <main id="root" style="display:flex;flex-direction:column;gap:14px"><p class="muted">جارٍ التحميل…</p></main>
+</div>
+<script type="module">
+import { $, esc, gate, db, toast, fmtDate, TYPES, ROLES, school } from "./common.js";
+import { collection, getDocs, doc, updateDoc, deleteDoc, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+if (school) document.title = "إدارة الرصد · " + school;
+
+gate($("root"), $("who"), async (ctx) => {
+  if (ctx.owner && ctx.staff.role !== "admin") { try { await updateDoc(doc(db, "staff", ctx.user.uid), { role: "admin" }); } catch (e) { /* يكفي أنه مالك في القواعد */ } }
+  $("root").innerHTML = `
+    <section class="panel" id="pendP"><h2>طلبات المعلمين الجديدة</h2><div id="pend"></div></section>
+    <section class="panel"><h2>المعلمون وصلاحياتهم</h2>
+      <p class="muted">«اطلاع»: يرى بطاقة الطالب وسجله فقط. «رصد»: يرى ويرصد. «مدير»: كل شيء، ومنها هذه الصفحة. «موقوف»: لا يرى شيئاً.</p>
+      <div class="scroll"><table><thead><tr><th>الاسم</th><th>المادة</th><th>البريد</th><th>الصلاحية</th></tr></thead><tbody id="staff"></tbody></table></div></section>
+    <section class="panel"><div class="row" style="justify-content:space-between"><h2>آخر الرصد</h2>
+      <div class="row"><select id="ft" style="width:auto"><option value="">كل الأنواع</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select>
+      <button class="btn small" id="csv" type="button">تنزيل Excel</button></div></div>
+      <div class="scroll"><table><thead><tr><th>التاريخ</th><th>الطالب</th><th>الفصل</th><th>النوع</th><th>الدرجة</th><th>الملاحظة</th><th>المعلم</th></tr></thead><tbody id="ent"></tbody></table></div></section>
+    <section class="panel"><h2>روابط</h2>
+      <p><a href="labels.html">طباعة ملصقات الطاولات ورفع قائمة الطلاب</a></p>
+      <p><a href="s.html">فتح بطاقة طالب بالرمز</a></p></section>`;
+
+  async function loadStaff() {
+    let rows = [];
+    try { rows = (await getDocs(collection(db, "staff"))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+    catch (e) { $("staff").innerHTML = `<tr><td colspan="4" class="msg err">تعذّر التحميل. تأكد أن بريدك مكتوب في قواعد الأمان.</td></tr>`; return; }
+    rows.sort((a, b) => String(a.name).localeCompare(String(b.name), "ar"));
+    const pend = rows.filter((r) => r.role === "pending");
+    $("pendP").hidden = !pend.length;
+    $("pend").innerHTML = pend.map((r) => `<div class="item"><div class="h"><span class="t">${esc(r.name)}</span><span class="meta">${esc(r.email)}</span></div>
+      <div class="meta">${esc(r.subject || "")}</div>
+      <div class="row"><button class="btn small primary" data-u="${esc(r.id)}" data-r="record" type="button">موافقة: رصد</button><button class="btn small" data-u="${esc(r.id)}" data-r="view" type="button">موافقة: اطلاع</button><button class="btn small danger" data-x="${esc(r.id)}" type="button">رفض</button></div></div>`).join("");
+    $("staff").innerHTML = rows.filter((r) => r.role !== "pending").map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.subject || "")}</td><td dir="ltr" style="text-align:right">${esc(r.email)}</td>
+      <td><select data-sel="${esc(r.id)}" ${r.id === ctx.user.uid ? "disabled" : ""}>${["view", "record", "admin", "off"].map((k) => `<option value="${k}" ${r.role === k ? "selected" : ""}>${ROLES[k]}</option>`).join("")}</select></td></tr>`).join("") || `<tr><td colspan="4" class="muted">لا يوجد معلمون معتمدون بعد.</td></tr>`;
+    const setRole = async (uid, role) => { try { await updateDoc(doc(db, "staff", uid), { role }); toast("حُدّثت الصلاحية"); loadStaff(); } catch (e) { toast("تعذّر التحديث."); } };
+    document.querySelectorAll("[data-r]").forEach((b) => b.onclick = () => setRole(b.dataset.u, b.dataset.r));
+    document.querySelectorAll("[data-sel]").forEach((s) => s.onchange = () => setRole(s.dataset.sel, s.value));
+    document.querySelectorAll("[data-x]").forEach((b) => b.onclick = async () => { if (!confirm("رفض الطلب وحذفه؟")) return; try { await deleteDoc(doc(db, "staff", b.dataset.x)); loadStaff(); } catch (e) { toast("تعذّر الحذف."); } });
+  }
+
+  let students = new Map(), entries = [];
+  async function loadEntries() {
+    try {
+      const [st, en] = await Promise.all([getDocs(collection(db, "students")), getDocs(query(collection(db, "entries"), orderBy("at", "desc"), limit(500)))]);
+      students = new Map(st.docs.map((d) => [d.id, d.data()]));
+      entries = en.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (e) { $("ent").innerHTML = `<tr><td colspan="7" class="msg err">تعذّر تحميل الرصد.</td></tr>`; return; }
+    drawEntries();
+  }
+  const filtered = () => entries.filter((r) => !$("ft").value || r.type === $("ft").value);
+  function drawEntries() {
+    const rows = filtered();
+    $("ent").innerHTML = rows.map((r) => { const s = students.get(r.code) || {}; return `<tr><td>${esc(fmtDate(r.at))}</td><td><a href="s.html?c=${esc(r.code)}">${esc(s.name || r.code)}</a></td><td>${esc(s.grade ? s.grade + " / " + s.cls : "")}</td><td>${esc((TYPES[r.type] || {}).short || r.type)}</td><td>${r.score != null ? esc(r.score + " من " + r.maxScore) : ""}</td><td>${esc(r.note || "")}</td><td>${esc(r.byName)}</td></tr>`; }).join("") || `<tr><td colspan="7" class="muted">لا يوجد رصد بعد.</td></tr>`;
+  }
+  $("ft").onchange = drawEntries;
+  $("csv").onclick = () => {
+    const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+    const lines = [["التاريخ", "الرمز", "الطالب", "الصف", "الفصل", "النوع", "الدرجة", "من", "المادة", "الملاحظة", "المعلم"].map(q).join(",")];
+    filtered().forEach((r) => { const s = students.get(r.code) || {}; lines.push([r.at ? r.at.toDate().toISOString().slice(0, 16).replace("T", " ") : "", r.code, s.name, s.grade, s.cls, (TYPES[r.type] || {}).short || r.type, r.score, r.maxScore, r.subject, r.note, r.byName].map(q).join(",")); });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" })); a.download = "الرصد.csv"; document.body.appendChild(a); a.click(); a.remove();
+  };
+  loadStaff(); loadEntries();
+}, { need: "admin" });
+</script>
+</body>
+</html>
