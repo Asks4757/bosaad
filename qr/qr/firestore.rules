@@ -65,6 +65,24 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ---------- التقرير الشامل لكل طالب (يُرفع من أداة التقرير الشامل) ----------
+    // reports/{code}: name, grade, cls, period, positive, lines, note, data, updatedAt
+    match /reports/{code} {
+      allow read: if canView();
+      allow write: if isAdmin()
+        && code.matches('^[2-9A-Z]{4}-[2-9A-Z]{4}$')
+        && request.resource.data.keys().hasOnly(['name', 'grade', 'cls', 'period', 'positive', 'lines', 'note', 'data', 'updatedAt'])
+        && str(request.resource.data.name, 120)
+        && str(request.resource.data.grade, 60)
+        && str(request.resource.data.cls, 20)
+        && str(request.resource.data.period, 200)
+        && request.resource.data.positive is bool
+        && str(request.resource.data.lines, 6000)
+        && str(request.resource.data.note, 1500)
+        && str(request.resource.data.data, 60000);
+      allow delete: if isAdmin();
+    }
+
     // ---------- الرصد ----------
     // entries/{id}: code, type, score, maxScore, note, subject, by, byName, at
     match /entries/{id} {

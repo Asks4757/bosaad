@@ -35,6 +35,7 @@ gate($("root"), $("who"), async (ctx) => {
 
   $("root").innerHTML = `
     <section class="panel stu"><span class="nm">${esc(stu.name)}</span><span class="muted">${esc(stu.grade)} — فصل ${esc(stu.cls)}</span></section>
+    <section class="panel" id="repP"><div class="row" style="justify-content:space-between"><h2>التقرير الشامل</h2><span class="muted" id="repAt"></span></div><div id="rep"><p class="muted">جارٍ التحميل…</p></div></section>
     ${canRec ? `<section class="panel" id="recPanel">
       <h2>رصد جديد</h2>
       <div class="seg" role="group" aria-label="نوع الرصد">${Object.entries(TYPES).map(([k, t]) => `<button type="button" data-t="${k}" aria-pressed="${k === type}">${t.label}</button>`).join("")}</div>
@@ -98,7 +99,19 @@ gate($("root"), $("who"), async (ctx) => {
       try { await deleteDoc(doc(db, "entries", b.dataset.del)); toast("حُذف"); loadList(); } catch (e) { toast("لا تستطيع حذف هذا الرصد."); }
     });
   }
-  loadList();
+  loadList(); loadReport();
+
+  async function loadReport() {
+    let r = null;
+    try { const d = await getDoc(doc(db, "reports", code)); r = d.exists() ? d.data() : null; }
+    catch (e) { $("rep").innerHTML = `<p class="msg err">تعذّر تحميل التقرير.</p>`; return; }
+    if (!r || !r.lines) { $("rep").innerHTML = `<p class="muted">لم يُرفع تقرير لهذا الطالب بعد.</p>`; return; }
+    const fmt = (t) => esc(t).replace(/\*([^*\n]+)\*/g, "<b>$1</b>");
+    $("repAt").textContent = r.updatedAt ? "آخر تحديث: " + fmtDate(r.updatedAt) : "";
+    $("rep").innerHTML = (r.period ? `<p class="muted">${esc(r.period)}</p>` : "") +
+      `<div class="replines">${fmt(r.lines)}</div>` +
+      (r.positive ? `<p class="msg ok">لا توجد أسباب متابعة حالياً.</p>` : r.note ? `<p class="msg warn"><b>توصية الموجه:</b> ${esc(r.note)}</p>` : "");
+  }
 });
 
 function askCode() {

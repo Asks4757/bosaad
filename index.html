@@ -458,7 +458,20 @@ details.certset summary{cursor:pointer;font-family:var(--display);font-weight:50
   .qrnav{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
   .qrnav .qrlbl{font-size:13px;color:var(--muted);margin-inline-end:4px}
   .qrnav a{font-family:var(--display);font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px dashed var(--accent);border-radius:10px;background:var(--accent-soft);color:var(--ink);text-decoration:none}
-  .qrnav a:hover{background:var(--surface)}
+  .qrnav a:hover,.qrnav .qrbtn:hover{background:var(--surface)}
+  .qrnav .qrbtn{font:inherit;font-family:var(--display);font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px dashed var(--accent);border-radius:10px;background:var(--accent-soft);color:var(--ink);cursor:pointer}
+  #rpDlg{border:1px solid var(--line);border-radius:12px;padding:0;max-width:560px;width:calc(100% - 32px);background:var(--surface);color:var(--ink)}
+  #rpDlg::backdrop{background:rgba(0,0,0,.4)}
+  #rpDlg .in{padding:18px;display:flex;flex-direction:column;gap:12px}
+  #rpDlg h2{margin:0}
+  #rpDlg label.f{display:flex;flex-direction:column;gap:4px;font-size:14px}
+  #rpDlg input{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%}
+  #rpDlg .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #rpDlg .block{width:100%}
+  #rpDlg .btn.link{border:none;background:none;color:var(--accent);padding:0;text-decoration:underline}
+  #rpDlg .muted{color:var(--muted);font-size:14px}
+  #rpRoot{display:flex;flex-direction:column;gap:10px}
+  #rpRoot .panel{border:none;padding:0;background:none;display:flex;flex-direction:column;gap:10px}
   .qrnav svg{width:18px;height:18px;flex:none;color:var(--accent)}
   body.tmode .qrnav{display:none!important}
   </style>
@@ -466,6 +479,7 @@ details.certset summary{cursor:pointer;font-family:var(--display);font-weight:50
     <span class="qrlbl">نظام الرصد بالكيو ار:</span>
     <a href="qr/qr/labels.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 14h2.5M14 18v2.5"/></svg>ملصقات الطاولات</a>
     <a href="qr/qr/admin.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg>إدارة الرصد والمعلمين</a>
+    <button type="button" id="rpOpen" class="qrbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6A3.8 3.8 0 0 1 17.5 18"/><path d="M12 12v8M9 15l3-3 3 3"/></svg>رفع التقارير لقاعدة البيانات</button>
     <a href="qr/qr/s.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="11" r="2.3"/><path d="M5.8 16.5c.5-1.7 1.7-2.6 3.2-2.6s2.7.9 3.2 2.6M14.5 10h3.5M14.5 13.5h3.5"/></svg>بطاقة طالب</a>
   </nav>
 
@@ -3682,6 +3696,73 @@ $("f3").addEventListener("change", async (e) => {
 
 load(); render(); renderStore();
 if (!storageOk) toast("هذا المتصفح يمنع الحفظ؛ ستحتاج إلى رفع الملفات في كل مرة.");
+</script>
+
+<!-- إضافة: رفع التقرير الشامل لكل طالب إلى قاعدة بيانات نظام الرصد (Firebase). لا يغيّر شيئاً في الأداة -->
+<dialog id="rpDlg" aria-labelledby="rpTitle">
+  <div class="in">
+    <div class="row" style="justify-content:space-between"><h2 id="rpTitle">رفع التقارير لقاعدة البيانات</h2><button class="btn small" type="button" id="rpClose">إغلاق</button></div>
+    <p class="muted" style="margin:0">يُرفع التقرير الشامل لكل طالب كما يظهر في «عناصر التقرير»، فيراه المعلم عند مسح الكيو ار. لا يُرفع جوال ولي الأمر ولا رقم الهوية.</p>
+    <div class="row" id="rpWho" style="font-size:13px;color:var(--muted)"></div>
+    <div id="rpRoot"></div>
+  </div>
+</dialog>
+<script type="module">
+import { gate, db } from "./qr/qr/common.js";
+import { doc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const dlg = document.getElementById("rpDlg"), root = document.getElementById("rpRoot");
+const lsJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+let started = false;
+document.getElementById("rpOpen").onclick = () => {
+  dlg.showModal();
+  if (!started) { started = true; gate(root, document.getElementById("rpWho"), ready, { need: "admin" }); }
+  else if (root.querySelector("#rpGo")) showState();
+};
+document.getElementById("rpClose").onclick = () => dlg.close();
+
+/* أسطر الملخص من نص رسالة ولي الأمر: المقدمة ثم العناصر ثم الخاتمة، مفصولة بأسطر فارغة */
+const linesOf = (t) => { const p = String(t || "").split("\n\n"); return p.length >= 5 ? p[2] : ""; };
+const clean = (v) => JSON.parse(JSON.stringify(v == null ? null : v));
+
+function showState() {
+  const codes = lsJSON("desk-qr-codes"), map = codes && codes.map ? codes.map : null;
+  const studs = (typeof state !== "undefined" && state.students) || [];
+  const n = map ? studs.filter((s) => map[s.sid]).length : 0;
+  let html = "";
+  if (!studs.length) html = `<p class="msg warn">ارفع قائمة الطلاب في الأداة أولاً.</p>`;
+  else if (!map) html = `<p class="msg warn">افتح صفحة <a href="qr/qr/labels.html" target="_blank">ملصقات الطاولات</a> مرة واحدة على هذا المتصفح واكتب العبارة السرية، ثم عد إلى هنا. هكذا نعرف رمز كل طالب.</p>`;
+  else html = `<p class="muted" style="margin:0">${n} من ${studs.length} طالباً لهم رمز كيو ار.${n < studs.length ? " الباقون يحتاجون فتح صفحة الملصقات بعد تحديث القائمة." : ""}</p>
+    <button class="btn primary block" id="rpGo" type="button" ${n ? "" : "disabled"}>رفع التقارير الآن</button>`;
+  root.querySelector("#rpState").innerHTML = html;
+  const go = root.querySelector("#rpGo"); if (go) go.onclick = () => upload(map, studs);
+}
+function ready() {
+  root.innerHTML = `<div id="rpState"></div><p class="msg" id="rpMsg"></p>`;
+  showState();
+}
+async function upload(map, studs) {
+  const m = (c, t) => { const el = root.querySelector("#rpMsg"); el.className = "msg " + c; el.textContent = t; };
+  const go = root.querySelector("#rpGo"); go.disabled = true; m("", "جارٍ تجهيز التقارير…");
+  const ops = []; let fail = 0;
+  for (const s of studs) {
+    const code = map[s.sid]; if (!code) continue;
+    try {
+      const info = reportInfo(s);
+      const data = clean({ exc: info.exc, beh: info.beh, plat: info.plat, proj: info.proj, res: info.res, att: info.att, comp: info.comp ? { text: info.comp.text, label: info.comp.label } : null, tmsg: info.tmsg });
+      ops.push({ code, d: { name: String(s.name).slice(0, 120), grade: String(s.grade).slice(0, 60), cls: String(s.cls).slice(0, 20), period: String(info.period || "").slice(0, 200), positive: !!info.positive, lines: linesOf(info.msgText).slice(0, 6000), note: String(info.note || "").slice(0, 1500), data: JSON.stringify(data).slice(0, 60000), updatedAt: serverTimestamp() } });
+    } catch (e) { fail++; }
+  }
+  if (!ops.length) { m("err", "لم يُجهَّز أي تقرير. ارفع كشفاً واحداً على الأقل في الأداة (السلوك أو المنصة أو النتائج أو الغياب أو المشاريع)."); go.disabled = false; return; }
+  try {
+    for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); ops.slice(i, i + 400).forEach((o) => b.set(doc(db, "reports", o.code), o.d)); await b.commit(); }
+    m("ok", `رُفع تقرير ${ops.length} طالباً.` + (fail ? ` وتعذّر تجهيز ${fail}.` : "") + " يراه المعلمون الآن عند مسح الكيو ار.");
+    try { localStorage.setItem("desk-qr-reports-at", new Date().toISOString()); } catch (e) { /* غير متاح */ }
+  } catch (e) {
+    m("err", "تعذّر الرفع. تأكد من الإنترنت ومن لصق قواعد الأمان الجديدة في Firebase، ثم أعد المحاولة.");
+  }
+  go.disabled = false;
+}
 </script>
 </body>
 </html>

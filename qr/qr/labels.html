@@ -2781,6 +2781,8 @@ async function makeCodes(secret) {
   }
   const chk = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("check")));
   checkCode = Array.from(chk.slice(0, 6)).map((x) => x.toString(16).padStart(2, "0")).join("");
+  /* لزر «رفع التقارير» في الصفحة الرئيسية: ربط رقم الطالب برمزه على هذا المتصفح */
+  try { localStorage.setItem("desk-qr-codes", JSON.stringify({ check: checkCode, at: new Date().toISOString(), map: Object.fromEntries(codes) })); } catch (e) { /* غير متاح */ }
 }
 let checkCode = "";
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
