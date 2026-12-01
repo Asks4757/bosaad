@@ -18,3 +18,7 @@ export const ADMIN_EMAIL_HASHES = ["ada741879950312656f6a0db7f8053fe2ce885146790
 
 // اسم المدرسة كما يظهر في الصفحات
 export const SCHOOL_NAME = "متوسطة الحارث بن هشام";
+
+// اسم مدير المدرسة والعام الدراسي في استمارة السلوك المتميز
+export const PRINCIPAL_NAME = "عبد الله بن سعد السعيد";
+export const SCHOOL_YEAR = "1448هـ";

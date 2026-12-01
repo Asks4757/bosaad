@@ -145,11 +145,15 @@ async function home() {
 }
 
 /* ================= إضافة مشروع أو تعديله ================= */
-function editor(p) {
+async function editor(p) {
   const sel = new Set(p ? p.classes : []);
+  /* المدير يضيف المشروع باسم أي معلم له صلاحية رصد */
+  let staff = [];
+  if (!p && isAdmin()) { try { staff = (await getDocs(collection(db, "staff"))).docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => ["record", "deputy", "counselor", "admin"].includes(x.role) && x.id !== ctx.user.uid); staff.sort((a, b) => String(a.name).localeCompare(String(b.name), "ar")); } catch (e) { staff = []; } }
   const grades = []; classKeys.forEach((k) => { const g = k.split("|")[0]; if (!grades.includes(g)) grades.push(g); });
   $("root").innerHTML = `<section class="panel">
     <h2>${p ? "تعديل مشروع" : "مشروع جديد"} · ${TERMS[p ? p.term : ui.term]}</h2>
+    ${staff.length ? `<label class="f">المعلم صاحب المشروع<select id="pOwner"><option value="">أنا (${esc(ctx.staff.name)})</option>${staff.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}${x.subject ? " · " + esc(x.subject) : ""}</option>`).join("")}</select></label>` : ""}
     <label class="f">اسم المشروع<input id="pTitle" maxlength="100" value="${esc(p ? p.title : "")}" placeholder="مثال: بحث عن الطاقة المتجددة"></label>
     <div class="grid2">
       <label class="f">المادة<input id="pSubj" maxlength="60" value="${esc(p ? p.subject : ui.subject || ctx.staff.subject || "")}"></label>
@@ -163,6 +167,7 @@ function editor(p) {
     <p class="msg" id="pMsg"></p></section>`;
   document.querySelectorAll("[data-allg]").forEach((b) => b.onclick = () => { const boxes = Array.from(document.querySelectorAll(`[data-k^="${CSS.escape(b.dataset.allg)}|"]`)); const on = !boxes.every((x) => x.checked); boxes.forEach((x) => { x.checked = on; }); });
   $("pBack").onclick = home;
+  if ($("pOwner")) $("pOwner").onchange = () => { const ow = staff.find((x) => x.id === $("pOwner").value); if (ow && ow.subject && !/وكيل|موجه|مدير/.test(ow.subject)) $("pSubj").value = ow.subject; };
   $("pSave").onclick = async () => {
     const m = (c, t) => { $("pMsg").className = "msg " + c; $("pMsg").textContent = t; };
     const title = $("pTitle").value.trim(), subject = $("pSubj").value.trim(), maxScore = Number($("pMax").value);
@@ -175,8 +180,10 @@ function editor(p) {
     try {
       if (p) { await updateDoc(doc(db, "projects", p.id), { title, subject, maxScore, classes }); Object.assign(p, { title, subject, maxScore, classes }); }
       else {
-        const r = await addDoc(collection(db, "projects"), { title, subject, term: ui.term, maxScore, classes, by: ctx.user.uid, byName: ctx.staff.name, createdAt: serverTimestamp() });
-        projects.unshift({ id: r.id, title, subject, term: ui.term, maxScore, classes, by: ctx.user.uid, byName: ctx.staff.name });
+        const ow = $("pOwner") && $("pOwner").value ? staff.find((x) => x.id === $("pOwner").value) : null;
+        const by = ow ? ow.id : ctx.user.uid, byName = ow ? String(ow.name).slice(0, 80) : ctx.staff.name;
+        const r = await addDoc(collection(db, "projects"), { title, subject, term: ui.term, maxScore, classes, by, byName, createdAt: serverTimestamp() });
+        projects.unshift({ id: r.id, title, subject, term: ui.term, maxScore, classes, by, byName });
       }
       ui.subject = subject; ui.max = maxScore; keepUi(); toast("حُفظ المشروع"); home();
     } catch (e) { $("pSave").disabled = false; m("err", "تعذّر الحفظ. إن خفّضت الدرجة العظمى فتأكد أن الدرجات المرصودة لا تتجاوزها."); }

@@ -23,7 +23,7 @@ gate($("root"), $("who"), async (ctx) => {
   $("root").innerHTML = `
     <section class="panel" id="pendP"><h2>طلبات المعلمين الجديدة</h2><div id="pend"></div></section>
     <section class="panel"><h2>المعلمون وصلاحياتهم</h2>
-      <p class="muted">«اطلاع»: يرى بطاقة الطالب وسجله فقط. «رصد»: يرى ويرصد. «مدير»: كل شيء، ومنها هذه الصفحة. «موقوف»: لا يرى شيئاً.</p>
+      <p class="muted">«اطلاع»: يرى بطاقة الطالب وسجله فقط. «رصد»: يرى ويرصد. «وكيل»: رصد، ومعه معيار الانضباط في السلوك المتميز. «موجه طلابي»: رصد، ومعه معايير الموجه ولجنة التوجيه. «مدير»: كل شيء، ومنها هذه الصفحة. «موقوف»: لا يرى شيئاً.</p>
       <div class="scroll"><table><thead><tr><th>الاسم</th><th>المادة</th><th>البريد</th><th>الصلاحية</th></tr></thead><tbody id="staff"></tbody></table></div></section>
     <section class="panel"><div class="row" style="justify-content:space-between"><h2>آخر الرصد</h2>
       <div class="row"><select id="ft" style="width:auto"><option value="">كل الأنواع</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join("")}</select>
@@ -32,7 +32,8 @@ gate($("root"), $("who"), async (ctx) => {
     <section class="panel"><h2>روابط</h2>
       <p><a href="labels.html">طباعة ملصقات الطاولات ورفع قائمة الطلاب</a></p>
       <p><a href="s.html">فتح بطاقة طالب بالرمز</a></p>
-      <p><a href="projects.html">المشاريع: الرصد والتقارير وشهادات التعزيز</a></p></section>`;
+      <p><a href="projects.html">المشاريع: الرصد والتقارير وشهادات التعزيز</a></p>
+      <p><a href="excellence.html">السلوك المتميز: الرصد والاستمارات وكشف نور</a></p></section>`;
 
   async function loadStaff() {
     let rows = [];
@@ -43,9 +44,9 @@ gate($("root"), $("who"), async (ctx) => {
     $("pendP").hidden = !pend.length;
     $("pend").innerHTML = pend.map((r) => `<div class="item"><div class="h"><span class="t">${esc(r.name)}</span><span class="meta">${esc(r.email)}</span></div>
       <div class="meta">${esc(r.subject || "")}</div>
-      <div class="row"><button class="btn small primary" data-u="${esc(r.id)}" data-r="record" type="button">موافقة: رصد</button><button class="btn small" data-u="${esc(r.id)}" data-r="view" type="button">موافقة: اطلاع</button><button class="btn small danger" data-x="${esc(r.id)}" type="button">رفض</button></div></div>`).join("");
+      <div class="row"><button class="btn small primary" data-u="${esc(r.id)}" data-r="record" type="button">موافقة: رصد</button><button class="btn small" data-u="${esc(r.id)}" data-r="view" type="button">موافقة: اطلاع</button><button class="btn small" data-u="${esc(r.id)}" data-r="deputy" type="button">وكيل</button><button class="btn small" data-u="${esc(r.id)}" data-r="counselor" type="button">موجه</button><button class="btn small danger" data-x="${esc(r.id)}" type="button">رفض</button></div></div>`).join("");
     $("staff").innerHTML = rows.filter((r) => r.role !== "pending").map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.subject || "")}</td><td dir="ltr" style="text-align:right">${esc(r.email)}</td>
-      <td><select data-sel="${esc(r.id)}" ${r.id === ctx.user.uid ? "disabled" : ""}>${["view", "record", "admin", "off"].map((k) => `<option value="${k}" ${r.role === k ? "selected" : ""}>${ROLES[k]}</option>`).join("")}</select></td></tr>`).join("") || `<tr><td colspan="4" class="muted">لا يوجد معلمون معتمدون بعد.</td></tr>`;
+      <td><select data-sel="${esc(r.id)}" ${r.id === ctx.user.uid ? "disabled" : ""}>${["view", "record", "deputy", "counselor", "admin", "off"].map((k) => `<option value="${k}" ${r.role === k ? "selected" : ""}>${ROLES[k]}</option>`).join("")}</select></td></tr>`).join("") || `<tr><td colspan="4" class="muted">لا يوجد معلمون معتمدون بعد.</td></tr>`;
     const setRole = async (uid, role) => { try { await updateDoc(doc(db, "staff", uid), { role }); toast("حُدّثت الصلاحية"); loadStaff(); } catch (e) { toast("تعذّر التحديث."); } };
     document.querySelectorAll("[data-r]").forEach((b) => b.onclick = () => setRole(b.dataset.u, b.dataset.r));
     document.querySelectorAll("[data-sel]").forEach((s) => s.onchange = () => setRole(s.dataset.sel, s.value));

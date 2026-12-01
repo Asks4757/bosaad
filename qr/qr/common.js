@@ -18,7 +18,43 @@ export const TYPES = {
   behavior: { label: "ملاحظة سلوكية", short: "ملاحظة سلوكية", score: false },
   academic: { label: "ملاحظة دراسية", short: "ملاحظة دراسية", score: false }
 };
-export const ROLES = { pending: "بانتظار الموافقة", view: "اطلاع", record: "رصد", admin: "مدير", off: "موقوف" };
+export const ROLES = { pending: "بانتظار الموافقة", view: "اطلاع", record: "رصد", deputy: "وكيل", counselor: "موجه طلابي", admin: "مدير", off: "موقوف" };
+export const PRINCIPAL = CFG.PRINCIPAL_NAME || "";
+export const SCHOOL_YEAR = CFG.SCHOOL_YEAR || "";
+
+/* معايير السلوك المتميز كما في استمارة الوزارة. who: المعني بالرصد */
+export const SEMS = { 1: "الفصل الدراسي الأول", 2: "الفصل الدراسي الثاني" };
+const ACT = "المشاركة في مجالات الأنشطة المدرسية: ";
+export const CRITERIA = [
+  { k: "att", t: "انضباط الطالب وعدم غيابه بدون عذر خلال الفصل الدراسي", s: 6, who: "deputy" },
+  { k: "c1", t: "المشاركة في الخدمة المجتمعية خارج المدرسة", s: 6, who: "counselor" },
+  { k: "c2", t: "تقديم فعالية حوارية", s: 6, who: "counselor" },
+  { k: "c3", t: "المشاركة في حملة توعوية", s: 6, who: "counselor" },
+  { k: "c4", t: "عرض تجارب شخصية ناجحة", s: 6, who: "counselor" },
+  { k: "c5", t: "الالتحاق ببرنامج أو دورة", s: 6, who: "counselor" },
+  { k: "t1", t: ACT + "مهارة الاتصال", s: 4, who: "teachers" },
+  { k: "t2", t: ACT + "مهارة القيادة والمسؤولية", s: 4, who: "teachers" },
+  { k: "t3", t: ACT + "المهارات الرقمية", s: 4, who: "teachers" },
+  { k: "t4", t: ACT + "مهارة إدارة الوقت", s: 4, who: "teachers" },
+  { k: "r1", t: "كتابة رسالة شكر", s: 2, who: "leader" },
+  { k: "r2", t: "المشاركة في الإذاعة", s: 2, who: "leader" },
+  { k: "r3", t: "تقديم مقترح لصالح المجتمع المدرسي", s: 2, who: "leader" },
+  { k: "r4", t: "التعاون مع الزملاء والمعلمين وإدارة المدرسة", s: 2, who: "leader" },
+  { k: "oth", t: "سلوك متميز غير ما ذُكر في موضوعات وممارسات السلوك المتميز المقترحة", s: null, who: "committee" }
+];
+export const WHO = { deputy: "وكيل المدرسة", counselor: "الموجه الطلابي", teachers: "جميع المعلمين (النشاط الصفي)", leader: "رائد الصف", committee: "لجنة التوجيه الطلابي" };
+export const critOf = (k) => CRITERIA.find((c) => c.k === k);
+/* من يرصد المعيار (مطابق لقواعد الأمان) */
+export function canCrit(role, k) {
+  const c = critOf(k); if (!c) return false;
+  if (role === "admin") return true;
+  if (c.who === "deputy") return role === "deputy";
+  if (c.who === "counselor" || c.who === "committee") return role === "counselor";
+  return ["record", "deputy", "counselor"].includes(role);
+}
+export const canRecordRole = (role) => ["record", "deputy", "counselor", "admin"].includes(role);
+export const todayISO = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+export const hijri = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); if (!m) return ""; return new Date(+m[1], +m[2] - 1, +m[3], 12).toLocaleDateString("ar-SA-u-ca-islamic-umalqura-nu-latn", { day: "numeric", month: "numeric", year: "numeric" }); };
 
 let toastT = null;
 export function toast(text) {
@@ -124,7 +160,7 @@ export function gate(root, header, onReady, { need = "view" } = {}) {
       return;
     }
     const role = owner ? "admin" : staff.role;
-    const rank = { view: 1, record: 2, admin: 3 };
+    const rank = { view: 1, record: 2, deputy: 2, counselor: 2, admin: 3 };
     if (role === "off") { root.innerHTML = `<section class="panel"><h2>الحساب موقوف</h2><p class="muted">راجع مدير المدرسة.</p></section>`; return; }
     if (!rank[role]) {
       root.innerHTML = `<section class="panel"><h2>طلبك عند المدير</h2><p class="muted">سُجّلت باسم «${esc(staff.name)}». بعد موافقة المدير تستطيع فتح بطاقات الطلاب.</p><button class="btn" type="button" onclick="location.reload()">تحديث</button></section>`;

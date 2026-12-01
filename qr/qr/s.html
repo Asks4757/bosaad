@@ -13,7 +13,7 @@
   <main id="root" style="display:flex;flex-direction:column;gap:14px"><p class="muted">جارٍ التحميل…</p></main>
 </div>
 <script type="module">
-import { $, esc, gate, db, toast, fmtDate, TYPES, school } from "./common.js";
+import { $, esc, gate, db, toast, fmtDate, TYPES, school, CRITERIA, SEMS, WHO, critOf, canCrit, canRecordRole, todayISO, hijri } from "./common.js";
 import { doc, getDoc, setDoc, collection, query, where, limit, getDocs, addDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 if (school) document.title = "بطاقة الطالب · " + school;
@@ -30,7 +30,7 @@ gate($("root"), $("who"), async (ctx) => {
   try { const s = await getDoc(doc(db, "students", code)); stu = s.exists() ? s.data() : null; }
   catch (e) { $("root").innerHTML = `<p class="msg err">تعذّر فتح بطاقة الطالب. حدّث الصفحة.</p>`; return; }
   if (!stu) { $("root").innerHTML = `<p class="msg warn">الرمز ${esc(code)} غير مسجّل. ربما رُفعت قائمة الطلاب قبل طباعة هذا الملصق؛ راجع الموجه الطلابي.</p>`; return; }
-  const canRec = ctx.role === "record" || ctx.role === "admin";
+  const canRec = canRecordRole(ctx.role);
   let type = last.type && TYPES[last.type] ? last.type : "project";
 
   $("root").innerHTML = `
@@ -46,6 +46,14 @@ gate($("root"), $("who"), async (ctx) => {
           <label class="f" style="flex-direction:row;align-items:center;gap:8px;padding-top:22px"><input id="pMiss" type="checkbox" style="width:auto"> لم يسلّم</label></div>
         <p class="muted" id="pHint"></p>
       </div>
+      <div id="excRow" hidden style="display:flex;flex-direction:column;gap:10px">
+        <div class="grid2"><label class="f">الفصل الدراسي<select id="xSem">${Object.entries(SEMS).map(([k, v]) => `<option value="${k}" ${String(last.sem || 1) === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+          <label class="f">تاريخ التنفيذ<input id="xDate" type="date" value="${todayISO()}"></label></div>
+        <label class="f">المعيار<select id="xCrit"></select></label>
+        <label class="f" id="xScoreL" hidden>الدرجة (من 1 إلى 10)<input id="xScore" type="number" inputmode="numeric" min="1" max="10" step="1"></label>
+        <label class="f"><span id="xNoteL">نوع الممارسة (اختياري)</span><input id="xNote" maxlength="200" placeholder="مثال: ألقى كلمة في الإذاعة عن النظافة"></label>
+        <p class="muted" id="xHint"></p>
+      </div>
       <div id="freeRow" style="display:flex;flex-direction:column;gap:10px">
       <label class="f">المادة<input id="subject" value="${esc(last.subject || ctx.staff.subject || "")}" maxlength="60"></label>
       <label class="f"><span id="noteLabel">ملاحظة</span><textarea id="note" maxlength="500"></textarea></label>
@@ -53,14 +61,15 @@ gate($("root"), $("who"), async (ctx) => {
       <button class="btn primary block" id="save" type="button">حفظ الرصد</button>
       <p class="msg" id="rm"></p>
     </section>` : ""}
+    <section class="panel" id="bxP"><h2>السلوك المتميز</h2><div class="list" id="bxList"><p class="muted">جارٍ التحميل…</p></div></section>
     <section class="panel" id="pjP"><h2>المشاريع</h2><div class="list" id="pjList"><p class="muted">جارٍ التحميل…</p></div></section>
     <section class="panel"><div class="row" style="justify-content:space-between"><h2>سجل الطالب</h2><span class="muted" id="sum"></span></div><div class="list" id="list"><p class="muted">جارٍ التحميل…</p></div></section>`;
 
   const syncType = () => {
     if (!canRec) return;
     document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === type)));
-    const sc = TYPES[type].score, pj = type === "project";
-    $("scoreRow").hidden = !sc || pj; $("projRow").hidden = !pj; $("freeRow").hidden = pj;
+    const sc = TYPES[type].score, pj = type === "project", ex = type === "excellence";
+    $("scoreRow").hidden = !sc || pj || ex; $("projRow").hidden = !pj; $("freeRow").hidden = pj || ex; $("excRow").hidden = !ex;
     $("noteLabel").textContent = sc ? "ملاحظة (اختياري)" : "الملاحظة";
     $("note").placeholder = type === "behavior" ? "مثال: تأخر عن الحصة الثالثة" : type === "academic" ? "مثال: لم يحضر الكتاب، ويحتاج متابعة في الواجبات" : "";
   };
@@ -70,6 +79,7 @@ gate($("root"), $("who"), async (ctx) => {
     $("save").onclick = async () => {
       const m = (c, t) => { $("rm").className = "msg " + c; $("rm").textContent = t; };
       if (type === "project") return saveProject(m);
+      if (type === "excellence") return saveExc(m);
       const sc = TYPES[type].score, note = $("note").value.trim(), subject = $("subject").value.trim();
       let score = null, maxScore = null;
       if (sc) {
@@ -145,6 +155,56 @@ gate($("root"), $("who"), async (ctx) => {
     $("save").disabled = false;
   }
   loadProjects();
+
+  /* ===== السلوك المتميز بمعايير الاستمارة (يمكن تكرار المعيار) ===== */
+  let bx = [];
+  async function loadExc() {
+    try { bx = (await getDocs(query(collection(db, "bexc"), where("code", "==", code)))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+    catch (e) { $("bxList").innerHTML = `<p class="msg err">تعذّر تحميل السلوك المتميز.</p>`; return; }
+    const ord = (k) => CRITERIA.findIndex((c) => c.k === k);
+    bx.sort((a, b) => a.sem - b.sem || ord(a.crit) - ord(b.crit));
+    $("bxList").innerHTML = [1, 2].map((sm) => { const rows = bx.filter((r) => r.sem === sm); if (!rows.length) return "";
+      const tot = rows.reduce((n, r) => n + (r.score || 0), 0);
+      return `<div class="item"><div class="h"><span class="t">${SEMS[sm]}</span><b>المجموع ${tot}</b></div></div>` + rows.map((r) => { const c = critOf(r.crit) || { t: r.crit };
+        const canDel = ctx.role === "admin" || (canRec && r.by === ctx.user.uid);
+        return `<div class="item"><div class="h"><span>${esc(c.t)}</span><b>${esc(r.score)}</b></div>${r.note ? `<div class="meta">${esc(r.note)}</div>` : ""}
+          <div class="h"><span class="meta">${esc(r.byName)} · ${esc(hijri(r.date))}</span>${canDel ? `<button class="btn link danger" type="button" data-bx="${esc(r.id)}">حذف</button>` : ""}</div></div>`; }).join("");
+    }).join("") || `<p class="muted">لم يُرصد للطالب سلوك متميز بعد.</p>`;
+    $("bxList").querySelectorAll("[data-bx]").forEach((b) => b.onclick = async () => {
+      if (!confirm("حذف هذا المعيار من سجل الطالب؟")) return;
+      try { await deleteDoc(doc(db, "bexc", b.dataset.bx)); toast("حُذف"); await loadExc(); } catch (e) { toast("لا تستطيع حذف هذا الرصد."); }
+    });
+    if (canRec) fillCrit();
+  }
+  function fillCrit() {
+    const sm = +$("xSem").value, prev = $("xCrit").value, cnt = (k) => bx.filter((r) => r.sem === sm && r.crit === k).length;
+    const mine = CRITERIA.filter((c) => canCrit(ctx.role, c.k));
+    $("xCrit").innerHTML = Object.keys(WHO).map((w) => { const cs = mine.filter((c) => c.who === w); if (!cs.length) return "";
+      return `<optgroup label="${esc(WHO[w])}">${cs.map((c) => `<option value="${c.k}">${esc(c.t)}${c.s ? ` (${c.s})` : ""}${cnt(c.k) ? ` ✓ ×${cnt(c.k)}` : ""}</option>`).join("")}</optgroup>`; }).join("");
+    if (prev && Array.from($("xCrit").options).some((o) => o.value === prev)) $("xCrit").value = prev;
+    syncCrit();
+  }
+  function syncCrit() {
+    const c = critOf($("xCrit").value), oth = c && c.k === "oth";
+    $("xScoreL").hidden = !oth; $("xNoteL").textContent = oth ? "وصف السلوك المتميز" : "نوع الممارسة (اختياري)";
+    $("xHint").textContent = c && c.s ? `الدرجة ${c.s} تُرصد تلقائياً.` : "";
+  }
+  async function saveExc(m) {
+    const c = critOf($("xCrit").value), sem = +$("xSem").value, date = $("xDate").value, note = $("xNote").value.trim();
+    if (!c) return m("err", "اختر المعيار.");
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return m("err", "اختر تاريخ التنفيذ.");
+    let score = c.s;
+    if (c.k === "oth") { score = Number($("xScore").value); if (!Number.isInteger(score) || score < 1 || score > 10) return m("err", "اكتب درجة من 1 إلى 10."); if (note.length < 3) return m("err", "اكتب وصف السلوك المتميز."); }
+    $("save").disabled = true;
+    try {
+      await addDoc(collection(db, "bexc"), { code, cls: stu.grade + "|" + stu.cls, crit: c.k, sem, score, date, note, by: ctx.user.uid, byName: ctx.staff.name, at: serverTimestamp() });
+      last.type = "excellence"; last.sem = sem; keepLast();
+      $("xNote").value = ""; $("xScore").value = ""; m("", ""); toast("رُصد السلوك المتميز"); await loadExc();
+    } catch (e) { m("err", "لم يُحفظ. تأكد من الإنترنت ومن صلاحيتك ثم أعد المحاولة."); }
+    $("save").disabled = false;
+  }
+  if (canRec) { $("xSem").onchange = fillCrit; $("xCrit").onchange = syncCrit; }
+  loadExc();
 
   async function loadReport() {
     let r = null;

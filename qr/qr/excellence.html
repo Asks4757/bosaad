@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>السلوك المتميز</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="cairo.css">
+<style>
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tabs button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.sl td input[type=checkbox]{width:22px;height:22px}
+.sl tr.done td{color:var(--muted)}
+.sl td.ok{color:var(--accent);font-weight:700}
+.mx td,.mx th{text-align:center;white-space:nowrap;font-size:13px}
+.mx td:nth-child(2),.mx th:nth-child(2){text-align:right}
+.cbox{display:flex;flex-wrap:wrap;gap:6px}
+.cbox label{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.cbox input{width:auto}
+#printArea{display:none}
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  body{background:#fff;color:#000}
+  .wrap{display:none!important}
+  #printArea{display:block;font-family:"Cairo",Tahoma,sans-serif;color:#000}
+  #printArea .pg{page-break-after:always;break-after:page}
+  #printArea .pg:last-child{page-break-after:auto;break-after:auto}
+  #printArea h2{margin:0 0 2mm;font-size:15pt;text-align:center}
+  #printArea .hd{display:flex;justify-content:space-between;font-size:11pt;font-weight:700;margin-bottom:2mm}
+  #printArea .meta{font-size:10pt;color:#333;margin-bottom:3mm;text-align:center}
+  #printArea table{width:100%;border-collapse:collapse;font-size:9.5pt}
+  #printArea th,#printArea td{border:0.3mm solid #333;padding:1.2mm 1.5mm;text-align:center;vertical-align:middle}
+  #printArea th{background:#b9dcae}
+  #printArea .frm{font-size:8.5pt}
+  #printArea .frm td{padding:0.6mm 1.5mm;line-height:1.35}
+  #printArea .frm td.tp{text-align:right;font-weight:700;width:70mm}
+  #printArea .frm td.who{font-weight:700;width:30mm}
+  #printArea .frm tr.got td{background:#eef6ea}
+  #printArea .mx td:nth-child(2){text-align:right}
+  #printArea .mx th{font-size:7.5pt;white-space:normal;line-height:1.3;padding:1mm 0.5mm}
+  #printArea .mx td{white-space:normal}
+  #printArea table.mx.fx{table-layout:fixed}
+  #printArea table.mx.fx th:first-child{width:7mm}
+  #printArea table.mx.fx th:nth-child(2){width:48mm}
+  #printArea .sig{margin-top:2mm;font-size:11pt;font-weight:700;padding-inline-start:30mm}
+}
+</style>
+</head>
+<body>
+<div class="wrap wide">
+  <header class="top"><h1>السلوك المتميز</h1><div class="who" id="who"></div></header>
+  <main id="root" style="display:flex;flex-direction:column;gap:14px"><p class="muted">جارٍ التحميل…</p></main>
+</div>
+<div id="printArea"></div>
+<script type="module">
+import { $, esc, gate, db, toast, school, CRITERIA, SEMS, WHO, critOf, canCrit, todayISO, hijri, PRINCIPAL, SCHOOL_YEAR } from "./common.js";
+import { collection, getDocs, doc, query, where, writeBatch, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { xlsx } from "./xlsx.js";
+
+const ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
+const gradeRank = (g) => { const st = /ثانوي/.test(g) ? 3 : /متوسط/.test(g) ? 2 : 1, o = ORD.findIndex((w) => String(g).startsWith(w)); return st * 100 + (o < 0 ? 99 : o); };
+const ckey = (s) => s.grade + "|" + s.cls;
+const clabel = (k) => { const [g, c] = k.split("|"); return g + " — فصل " + c; };
+const LS = "rasd-exc-ui";
+const ui = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch (e) { return {}; } })();
+const keepUi = () => { try { localStorage.setItem(LS, JSON.stringify(ui)); } catch (e) { /* غير متاح */ } };
+if (!ui.sem) ui.sem = 1;
+
+let ctx, students = [], byClass = new Map(), classKeys = [];
+const isAdmin = () => ctx.role === "admin";
+const canPrint = () => ["admin", "deputy", "counselor"].includes(ctx.role);
+
+gate($("root"), $("who"), async (c) => {
+  ctx = c;
+  if (school) document.title = "السلوك المتميز · " + school;
+  try { students = (await getDocs(collection(db, "students"))).docs.map((d) => ({ code: d.id, ...d.data() })); }
+  catch (e) { $("root").innerHTML = `<p class="msg err">تعذّر تحميل الطلاب.</p>`; return; }
+  if (!students.length) { $("root").innerHTML = `<p class="msg warn">لم تُرفع قائمة الطلاب بعد. يرفعها المدير من صفحة ملصقات الطاولات.</p>`; return; }
+  students.sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || String(a.cls).localeCompare(String(b.cls), "ar", { numeric: true }) || a.name.localeCompare(b.name, "ar"));
+  byClass = new Map(); students.forEach((s) => { const k = ckey(s); if (!byClass.has(k)) byClass.set(k, []); byClass.get(k).push(s); });
+  classKeys = Array.from(byClass.keys());
+  if (!classKeys.includes(ui.cls)) ui.cls = classKeys[0];
+  draw();
+}, { need: "record" });
+
+const semBar = () => `<div class="tabs" role="group" aria-label="الفصل الدراسي">${[1, 2].map((t) => `<button type="button" data-sem="${t}" aria-pressed="${ui.sem === t}">${SEMS[t]}</button>`).join("")}</div>`;
+const critOptions = () => { const mine = CRITERIA.filter((c) => canCrit(ctx.role, c.k));
+  return Object.keys(WHO).map((w) => { const cs = mine.filter((c) => c.who === w); if (!cs.length) return "";
+    return `<optgroup label="${esc(WHO[w])}">${cs.map((c) => `<option value="${c.k}" ${ui.crit === c.k ? "selected" : ""}>${esc(c.t)}${c.s ? ` (${c.s})` : ""}</option>`).join("")}</optgroup>`; }).join(""); };
+
+function draw() {
+  $("root").innerHTML = `
+    <section class="panel"><div class="row" style="justify-content:space-between">${semBar()}${canPrint() ? `<a class="btn" href="#rep">السجل والكشوف والطباعة ↓</a>` : ""}</div></section>
+    <section class="panel"><h2>رصد معيار لطلاب فصل</h2>
+      <p class="muted">اختر الفصل والمعيار، ثم ضع علامة عند الطلاب الذين استحقوه. الدرجة تُرصد تلقائياً حسب الاستمارة، ويمكن رصد المعيار للطالب أكثر من مرة.</p>
+      <div class="grid2"><label class="f">الفصل<select id="cls">${classKeys.map((k) => `<option value="${esc(k)}" ${k === ui.cls ? "selected" : ""}>${esc(clabel(k))} (${byClass.get(k).length})</option>`).join("")}</select></label>
+        <label class="f">تاريخ التنفيذ<input id="date" type="date" value="${todayISO()}"></label></div>
+      <label class="f">المعيار<select id="crit">${critOptions()}</select></label>
+      <div class="grid2" id="othRow" hidden><label class="f">الدرجة (من 1 إلى 10)<input id="oScore" type="number" min="1" max="10" step="1" inputmode="numeric"></label></div>
+      <label class="f"><span id="noteL">نوع الممارسة (اختياري، يُكتب للجميع)</span><input id="note" maxlength="200"></label>
+      <div class="row" style="justify-content:space-between"><label class="row" style="font-size:14px"><input type="checkbox" id="all" style="width:auto"> تحديد الكل</label><span class="muted" id="cnt"></span></div>
+      <div class="scroll"><table class="sl"><thead><tr><th></th><th>م</th><th>الطالب</th><th>الحالة</th></tr></thead><tbody id="tb"><tr><td colspan="4" class="muted">جارٍ التحميل…</td></tr></tbody></table></div>
+      <button class="btn primary block" id="save" type="button">حفظ الرصد</button>
+      <p class="msg" id="m"></p>
+    </section>
+    ${canPrint() ? `<section class="panel" id="rep"><h2>السجل والكشوف · ${SEMS[ui.sem]}</h2>
+      <p class="muted">اختر الفصول ثم اطبع. «سجل السلوك المتميز» فيه كل رصد بتاريخه والسلوك والدرجة والراصد، لموظف إدخال البيانات في نور. «كشف الفصل» فيه مجموع كل طالب في كل معيار. «الاستمارات» بنفس شكل استمارة الوزارة لكل طالب.</p>
+      <div class="row"><button class="btn small" id="rAll" type="button">تحديد الكل</button><button class="btn small" id="rNone" type="button">إلغاء التحديد</button></div>
+      <div class="cbox" id="rCls">${classKeys.map((k, i) => `<label><input type="checkbox" data-i="${i}" ${k === ui.cls ? "checked" : ""}>${esc(clabel(k))}</label>`).join("")}</div>
+      <label class="row" style="font-size:14px"><input type="checkbox" id="rOnly" style="width:auto" checked> طباعة استمارات الطلاب الذين لهم رصد فقط</label>
+      <div class="row"><button class="btn primary" id="pLog" type="button">طباعة سجل السلوك المتميز</button><button class="btn" id="pMx" type="button">طباعة كشف الفصل</button><button class="btn" id="pFrm" type="button">طباعة استمارات الطلاب</button><button class="btn" id="pXl" type="button">تنزيل Excel</button></div>
+      <p class="msg" id="rm"></p>
+      <div class="scroll" id="mxPrev"></div></section>` : ""}`;
+  document.querySelectorAll("[data-sem]").forEach((b) => b.onclick = () => { ui.sem = +b.dataset.sem; keepUi(); draw(); });
+  $("cls").onchange = () => { ui.cls = $("cls").value; keepUi(); loadClass(); };
+  $("crit").onchange = () => { ui.crit = $("crit").value; keepUi(); drawList(); };
+  $("all").onchange = () => { document.querySelectorAll("#tb input[data-c]").forEach((x) => { x.checked = $("all").checked; }); count(); };
+  $("save").onclick = save;
+  if (canPrint()) wireReports();
+  loadClass();
+}
+
+let rows = [];
+async function loadClass() {
+  $("tb").innerHTML = `<tr><td colspan="4" class="muted">جارٍ التحميل…</td></tr>`;
+  try { rows = (await getDocs(query(collection(db, "bexc"), where("cls", "==", ui.cls), where("sem", "==", ui.sem)))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+  catch (e) { $("tb").innerHTML = `<tr><td colspan="4" class="msg err">تعذّر التحميل. تأكد من الإنترنت.</td></tr>`; return; }
+  drawList();
+}
+function drawList() {
+  const c = critOf($("crit").value); ui.crit = c ? c.k : ui.crit;
+  $("othRow").hidden = !(c && c.k === "oth");
+  $("noteL").textContent = c && c.k === "oth" ? "وصف السلوك المتميز (إلزامي، يُكتب للجميع)" : "نوع الممارسة (اختياري، يُكتب للجميع)";
+  const got = new Map(); rows.filter((r) => c && r.crit === c.k).forEach((r) => { if (!got.has(r.code)) got.set(r.code, []); got.get(r.code).push(r); });
+  $("tb").innerHTML = (byClass.get(ui.cls) || []).map((s, i) => { const rs = got.get(s.code) || [];
+    return `<tr><td><input type="checkbox" data-c="${esc(s.code)}" aria-label="${esc(s.name)}"></td><td>${i + 1}</td><td>${esc(s.name)}</td>
+      <td>${rs.map((r) => `<div><span class="ok">✓ ${esc(r.score)}</span> <span class="muted">${esc(r.byName)} · ${esc(hijri(r.date))}</span>${isAdmin() || r.by === ctx.user.uid ? ` <button class="btn link danger" type="button" data-del="${esc(r.id)}">حذف</button>` : ""}</div>`).join("")}</td></tr>`; }).join("");
+  $("all").checked = false;
+  document.querySelectorAll("#tb input[data-c]").forEach((x) => x.onchange = count);
+  document.querySelectorAll("#tb [data-del]").forEach((b) => b.onclick = async () => {
+    if (!confirm("حذف هذا الرصد؟")) return;
+    try { await deleteDoc(doc(db, "bexc", b.dataset.del)); toast("حُذف"); loadClass(); } catch (e) { toast("لا تستطيع حذف هذا الرصد."); }
+  });
+  count();
+}
+function count() {
+  const n = document.querySelectorAll("#tb input[data-c]:checked").length;
+  $("cnt").textContent = `محدد الآن ${n}`;
+  $("save").disabled = !n;
+}
+async function save() {
+  const m = (cl, t) => { $("m").className = "msg " + cl; $("m").textContent = t; };
+  const c = critOf($("crit").value), date = $("date").value, note = $("note").value.trim();
+  const codes = Array.from(document.querySelectorAll("#tb input[data-c]:checked")).map((x) => x.dataset.c);
+  if (!c) return m("err", "اختر المعيار.");
+  if (!codes.length) return m("err", "حدد الطلاب أولاً.");
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return m("err", "اختر تاريخ التنفيذ.");
+  let score = c.s;
+  if (c.k === "oth") { score = Number($("oScore").value); if (!Number.isInteger(score) || score < 1 || score > 10) return m("err", "اكتب درجة من 1 إلى 10."); if (note.length < 3) return m("err", "اكتب وصف السلوك المتميز."); }
+  $("save").disabled = true; m("", "جارٍ الحفظ…");
+  let ok = 0, fail = 0;
+  for (let i = 0; i < codes.length; i += 200) {
+    const b = writeBatch(db);
+    codes.slice(i, i + 200).forEach((code) => b.set(doc(collection(db, "bexc")), { code, cls: ui.cls, crit: c.k, sem: ui.sem, score, date, note, by: ctx.user.uid, byName: ctx.staff.name, at: serverTimestamp() }));
+    try { await b.commit(); ok += Math.min(200, codes.length - i); } catch (e) { fail += Math.min(200, codes.length - i); }
+  }
+  if (fail) m("err", `لم يُحفظ رصد ${fail} طالباً. تأكد من الإنترنت ثم أعد المحاولة.`); else { m("", ""); toast(`رُصد ${ok} طالباً`); }
+  $("note").value = "";
+  await loadClass();
+}
+
+/* ================= المدير: الاستمارات وكشف نور ================= */
+function wireReports() {
+  const boxes = () => Array.from(document.querySelectorAll("#rCls input"));
+  $("rAll").onclick = () => boxes().forEach((x) => { x.checked = true; });
+  $("rNone").onclick = () => boxes().forEach((x) => { x.checked = false; });
+  const picked = () => boxes().filter((x) => x.checked).map((x) => classKeys[+x.dataset.i]);
+  const rm = (cl, t) => { $("rm").className = "msg " + cl; $("rm").textContent = t; };
+  let cache = null;
+  async function data() {
+    const ks = picked(); if (!ks.length) { rm("err", "اختر فصلاً واحداً على الأقل."); return null; }
+    rm("", "جارٍ التحميل…");
+    try { cache = (await getDocs(query(collection(db, "bexc"), where("sem", "==", ui.sem)))).docs.map((d) => d.data()); }
+    catch (e) { rm("err", "تعذّر التحميل."); return null; }
+    rm("", "");
+    cache.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const by = new Map(); cache.forEach((r) => { if (!by.has(r.code)) by.set(r.code, []); by.get(r.code).push(r); });
+    return ks.map((k) => ({ k, rows: byClass.get(k).map((s) => { const list = by.get(s.code) || [], g = new Map();
+      list.forEach((r) => { if (!g.has(r.crit)) g.set(r.crit, []); g.get(r.crit).push(r); });
+      return { s, list, g, sum: (ck) => (g.get(ck) || []).reduce((n, r) => n + (r.score || 0), 0), tot: list.reduce((n, r) => n + (r.score || 0), 0) }; }) }));
+  }
+  const head = (c) => c.k === "oth" ? "سلوك آخر" : c.k === "att" ? "الانضباط وعدم الغياب" : c.t.replace("المشاركة في مجالات الأنشطة المدرسية: ", "");
+  const mxTable = (d) => `<table class="mx fx"><thead><tr><th>م</th><th>الطالب</th>${CRITERIA.map((c) => `<th title="${esc(c.t)}">${esc(head(c))}${c.s ? `<br>(${c.s})` : ""}</th>`).join("")}<th>المجموع</th></tr></thead><tbody>
+    ${d.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.s.name)}</td>${CRITERIA.map((c) => `<td>${r.g.has(c.k) ? r.sum(c.k) : ""}</td>`).join("")}<td><b>${r.tot || ""}</b></td></tr>`).join("")}</tbody></table>`;
+  $("pLog").onclick = async () => {
+    const D = await data(); if (!D) return;
+    const pages = D.map((d) => { const items = []; d.rows.forEach((r) => r.list.forEach((x) => items.push({ s: r.s, x }))); return { k: d.k, items }; }).filter((p) => p.items.length);
+    if (!pages.length) return rm("warn", "لا يوجد رصد في الفصول المختارة.");
+    $("printArea").innerHTML = pages.map((p) => `<div class="pg"><h2>سجل السلوك المتميز · ${esc(clabel(p.k))}</h2><div class="meta">${esc(school || "")} · ${SEMS[ui.sem]}${SCHOOL_YEAR ? " · " + esc(SCHOOL_YEAR) : ""} · لإدخاله في نظام نور</div>
+      <table class="mx"><thead><tr><th>م</th><th>الطالب</th><th>التاريخ</th><th>السلوك المتميز</th><th>نوع الممارسة</th><th>الدرجة</th><th>الراصد</th><th>أُدخل في نور</th></tr></thead><tbody>
+      ${p.items.map((it, i) => { const c = critOf(it.x.crit) || { t: it.x.crit }; return `<tr><td>${i + 1}</td><td>${esc(it.s.name)}</td><td>${esc(hijri(it.x.date))}</td><td style="white-space:normal;text-align:right">${esc(c.t)}</td><td style="white-space:normal">${esc(it.x.note || "")}</td><td>${esc(it.x.score)}</td><td>${esc(it.x.byName)}</td><td></td></tr>`; }).join("")}</tbody></table></div>`).join("");
+    window.print();
+  };
+  $("pMx").onclick = async () => {
+    const D = await data(); if (!D) return;
+    $("mxPrev").innerHTML = D.length === 1 ? mxTable(D[0]) : "";
+    $("printArea").innerHTML = D.map((d) => `<div class="pg"><h2>كشف درجات السلوك المتميز · ${esc(clabel(d.k))}</h2><div class="meta">${esc(school || "")} · ${SEMS[ui.sem]}${SCHOOL_YEAR ? " · " + esc(SCHOOL_YEAR) : ""}</div>${mxTable(d)}</div>`).join("");
+    window.print();
+  };
+  $("pFrm").onclick = async () => {
+    const D = await data(); if (!D) return;
+    const only = $("rOnly").checked, pages = [];
+    D.forEach((d) => d.rows.forEach((r) => { if (!only || r.list.length) pages.push({ ...r, k: d.k }); }));
+    if (!pages.length) return rm("warn", "لا يوجد طلاب لهم رصد في الفصول المختارة.");
+    $("printArea").innerHTML = pages.map(formPage).join("");
+    window.print();
+  };
+  $("pXl").onclick = async () => {
+    const D = await data(); if (!D) return;
+    const used = new Set();
+    const sheets = D.map((d) => {
+      let nm = clabel(d.k).replace(/[\\/?*[\]:]/g, " ").replace(" — ", " ").slice(0, 31); while (used.has(nm)) nm = nm.slice(0, 29) + "_" + used.size; used.add(nm);
+      return { name: nm, widths: [6, 34].concat(CRITERIA.map(() => 16), [10]),
+        rows: [{ s: 2, cells: [school || "السلوك المتميز"] }, { s: 0, cells: [SEMS[ui.sem] + (SCHOOL_YEAR ? " " + SCHOOL_YEAR : "")] }, { s: 0, cells: [clabel(d.k)] },
+          { s: 1, cells: ["م", "اسم الطالب"].concat(CRITERIA.map((c) => c.t + (c.s ? ` (${c.s})` : "")), ["المجموع"]) }]
+          .concat(d.rows.map((r, i) => ({ s: 3, cells: [i + 1, r.s.name].concat(CRITERIA.map((c) => r.g.has(c.k) ? r.sum(c.k) : ""), [r.tot]) }))) };
+    });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(xlsx(sheets)); a.download = `السلوك المتميز - ${SEMS[ui.sem]}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  };
+}
+function formPage(r) {
+  const groups = Object.keys(WHO).map((w) => CRITERIA.filter((c) => c.who === w));
+  const [g, cl] = r.k.split("|");
+  const body = groups.map((cs) => { const lines = []; cs.forEach((c) => { const xs = r.g.get(c.k) || []; (xs.length ? xs : [null]).forEach((x) => lines.push({ c, x })); });
+    return lines.map(({ c, x }, i) => `<tr class="${x ? "got" : ""}"><td class="tp">${esc(c.t)}</td><td>${c.s != null ? c.s : x ? esc(x.score) : ""}</td>${i === 0 ? `<td class="who" rowspan="${lines.length}">${esc(WHO[c.who])}</td>` : ""}<td>${x ? esc(x.note || "✓") : ""}</td><td>${x ? esc(hijri(x.date)) : ""}</td><td>${x ? esc(x.byName) : ""}</td><td></td></tr>`).join(""); }).join("");
+  return `<div class="pg"><h2>استمارة رصد السلوك المتميز (${SEMS[ui.sem]})</h2>
+    <div class="hd"><span>اسم الطالب: ${esc(r.s.name)}</span><span>الصف: ${esc(g)} / ${esc(cl)}</span><span>العام الدراسي: ${esc(SCHOOL_YEAR)}</span></div>
+    <table class="frm"><thead><tr><th>موضوع ممارسة السلوك المتميز</th><th>الدرجة</th><th>المعني بالرصد</th><th>نوع ممارسة السلوك المتميز</th><th>تاريخ التنفيذ</th><th>اسم راصد السلوك</th><th>توقيع راصد السلوك</th></tr></thead>
+    <tbody>${body}<tr><td class="tp">مجموع درجات الطالب</td><td><b>${r.tot}</b></td><td colspan="5"></td></tr></tbody></table>
+    <div class="sig">مدير المدرسة<br>${esc(PRINCIPAL)}</div></div>`;
+}
+</script>
+</body>
+</html>
