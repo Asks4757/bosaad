@@ -43,7 +43,7 @@ code{font-family:Consolas,monospace;font-size:13px}
 /* label sheet preview */
 #sheet{display:flex;flex-direction:column;gap:16px;align-items:center}
 .page{background:#fff;color:#000;width:210mm;height:297mm;box-shadow:0 1px 4px rgba(0,0,0,.2);display:grid;overflow:hidden}
-.lab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2mm;padding:3mm;overflow:hidden;text-align:center;border:0.2mm dashed #bbb;font-family:"Cairo",Tahoma,sans-serif}
+.lab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.8mm;padding:2mm 2.5mm;overflow:hidden;text-align:center;border:0.2mm dashed #bbb;font-family:"Cairo",Tahoma,sans-serif}
 .lab svg{display:block;flex:none}
 .lab .nm{font-weight:700;line-height:1.3;word-break:break-word;max-width:100%}
 .lab .cl{font-size:10pt;font-weight:400;color:#333}
@@ -115,6 +115,7 @@ code{font-family:Consolas,monospace;font-size:13px}
       </label>
       <label class="f">مقاس الملصقات (ورقة A4)
         <select id="layout">
+          <option value="4x7">28 ملصقاً (4 × 7) — 5.2 × 4.2 سم</option>
           <option value="1x4">4 لوحات (1 × 4) — 210 × 74 مم</option>
           <option value="3x8">24 ملصقاً (3 × 8) — 70 × 37 مم</option>
           <option value="3x7">21 ملصقاً (3 × 7) — 70 × 42 مم</option>
@@ -2756,11 +2757,11 @@ const PREF = "desk-qr-labels-v1";
 let students = [], codes = new Map(), offClasses = new Set();
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREF) || "{}"); } catch (e) { return {}; } })();
-const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout: $("layout").value, style2: $("style").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked, tri: $("tri").checked })); } catch (e) { /* التخزين غير متاح */ } };
+const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout4: $("layout").value, style2: $("style").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked, tri: $("tri").checked })); } catch (e) { /* التخزين غير متاح */ } };
 if (prefs.base) $("base").value = prefs.base;
 else if (/^https?:$/.test(location.protocol)) $("base").value = new URL("s.html?c=", location.href).href;
 if (prefs.school) $("school").value = prefs.school;
-if (prefs.layout && prefs.style2) $("layout").value = prefs.layout; else $("layout").value = "2x4";
+if (prefs.layout4) $("layout").value = prefs.layout4; else $("layout").value = "4x7";
 if (prefs.style2) $("style").value = prefs.style2;
 if (prefs.copies) $("copies").value = prefs.copies;
 if (prefs.perClass != null) $("perClass").checked = prefs.perClass;
@@ -2802,7 +2803,7 @@ function qrSvg(text, mm) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${mm}mm" height="${mm}mm" shape-rendering="crispEdges" role="img" aria-label="رمز الطالب"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-const LAYOUTS = { "1x4": [1, 4, 16], "3x8": [3, 8, 10], "3x7": [3, 7, 11], "2x5": [2, 5, 15], "2x4": [2, 4, 18] };
+const LAYOUTS = { "4x7": [4, 7, 11], "1x4": [1, 4, 16], "3x8": [3, 8, 10], "3x7": [3, 7, 11], "2x5": [2, 5, 15], "2x4": [2, 4, 18] };
 function render() {
   window.dispatchEvent(new Event("labels-changed"));
   const ready = students.length > 0 && codes.size > 0;
@@ -2811,7 +2812,7 @@ function render() {
   const sheet = $("sheet");
   if (!ready) { sheet.innerHTML = ""; $("prevnote").textContent = students.length ? "اكتب العبارة السرية لتظهر الملصقات." : ""; return; }
   const [cols, rows, pt] = LAYOUTS[$("layout").value], per = cols * rows;
-  const w = 210 / cols, h = 297 / rows, qr = Math.max(14, Math.min(w - 10, h * 0.55));
+  const w = 210 / cols, h = 297 / rows, qr = Math.max(14, Math.min(w - 10, h * (rows >= 7 ? 0.48 : 0.55)));
   const plate = $("style").value === "plate", pqr = Math.max(14, Math.min(h - 12, w * 0.38));
   const copies = $("copies").value, school = $("school").value.trim(), guides = $("guides").checked;
   const picked = students.filter((s) => !offClasses.has(classKey(s)));
@@ -2827,7 +2828,7 @@ function render() {
     pg.map((s) => { const code = codes.get(s.sid);
       if (s.chair) return `<div class="lab chair${guides ? "" : " guides-off"}"><div class="nm" style="font-size:${pt * 2.2}pt">${esc(shownName(s))}</div></div>`;
       if (plate) return `<div class="lab plate${guides ? "" : " guides-off"}"><div class="txt"><div class="nm" style="font-size:${pt * 2}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}</div><div class="qrbox">${qrSvg(linkOf(code), pqr.toFixed(1))}<div class="cd">${esc(code)}</div></div></div>`;
-      return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
+      return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(shownName(s))}</div><div class="cl" style="font-size:${Math.min(10, Math.max(7, pt * 0.7)).toFixed(1)}pt">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
     `</div>`).join("");
   $("prevnote").textContent = `${picked.length} طالباً، ${pages.length} ${pages.length === 1 ? "صفحة" : "صفحات"}. اطبع بمقاس A4 وبدون هوامش وبمقياس 100%.`;
   fit(); fitNames(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitNames);
