@@ -50,6 +50,8 @@ code{font-family:Consolas,monospace;font-size:13px}
 .lab .sc{font-size:7pt;color:#666}
 .lab .cd{font-size:7pt;color:#777;direction:ltr;letter-spacing:.5px}
 /* لوحة اسم الطاولة: الاسم كبير بجانب الكيو ار */
+.lab.chair{padding:4mm 6mm}
+.lab.chair .nm{line-height:1.35}
 .lab.plate{flex-direction:row;justify-content:space-between;align-items:center;text-align:right;padding:3mm 5mm;gap:4mm}
 .lab.plate .txt{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:center;gap:1.5mm;overflow:hidden}
 .lab.plate .nm{line-height:1.2}
@@ -120,10 +122,11 @@ code{font-family:Consolas,monospace;font-size:13px}
           <option value="2x4">8 ملصقات (2 × 4) — 105 × 74 مم</option>
         </select>
       </label>
-      <label class="f">عدد النسخ لكل طالب
+      <label class="f">ما يُطبع لكل طالب
         <select id="copies">
-          <option value="1">نسخة واحدة</option>
-          <option value="2" selected>نسختان (طاولة وكرسي)</option>
+          <option value="2" selected>ملصق طاولة (كيو ار) + ملصق كرسي (الاسم فقط)</option>
+          <option value="1">ملصق الطاولة فقط</option>
+          <option value="c">ملصق الكرسي فقط</option>
         </select>
       </label>
     </div>
@@ -2810,18 +2813,19 @@ function render() {
   const [cols, rows, pt] = LAYOUTS[$("layout").value], per = cols * rows;
   const w = 210 / cols, h = 297 / rows, qr = Math.max(14, Math.min(w - 10, h * 0.55));
   const plate = $("style").value === "plate", pqr = Math.max(14, Math.min(h - 12, w * 0.38));
-  const copies = +$("copies").value, school = $("school").value.trim(), guides = $("guides").checked;
+  const copies = $("copies").value, school = $("school").value.trim(), guides = $("guides").checked;
   const picked = students.filter((s) => !offClasses.has(classKey(s)));
   const groups = [];
   if ($("perClass").checked) { const g = new Map(); picked.forEach((s) => { const k = classKey(s); if (!g.has(k)) g.set(k, []); g.get(k).push(s); }); groups.push(...g.values()); }
   else groups.push(picked);
   const pages = [];
   for (const g of groups) {
-    const labels = []; g.forEach((s) => { for (let i = 0; i < copies; i++) labels.push(s); });
+    const labels = []; g.forEach((s) => { if (copies !== "c") labels.push(s); if (copies !== "1") labels.push({ ...s, chair: true }); });
     for (let i = 0; i < labels.length; i += per) pages.push(labels.slice(i, i + per));
   }
   sheet.innerHTML = pages.map((pg) => `<div class="page" style="grid-template-columns:repeat(${cols},${w}mm);grid-template-rows:repeat(${rows},${h}mm)">` +
     pg.map((s) => { const code = codes.get(s.sid);
+      if (s.chair) return `<div class="lab chair${guides ? "" : " guides-off"}"><div class="nm" style="font-size:${pt * 2.2}pt">${esc(shownName(s))}</div></div>`;
       if (plate) return `<div class="lab plate${guides ? "" : " guides-off"}"><div class="txt"><div class="nm" style="font-size:${pt * 2}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}</div><div class="qrbox">${qrSvg(linkOf(code), pqr.toFixed(1))}<div class="cd">${esc(code)}</div></div></div>`;
       return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
     `</div>`).join("");
