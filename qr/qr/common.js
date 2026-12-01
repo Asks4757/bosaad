@@ -4,7 +4,7 @@ import {
   getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, query, where, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import * as CFG from "./firebase-config.js";
 const { firebaseConfig, SCHOOL_NAME } = CFG;
 const ADMIN_EMAILS = CFG.ADMIN_EMAILS || [], ADMIN_HASHES = CFG.ADMIN_EMAIL_HASHES || [];
@@ -168,5 +168,21 @@ export function gate(root, header, onReady, { need = "view" } = {}) {
     }
     if (rank[role] < rank[need]) { root.innerHTML = `<section class="panel"><h2>هذه الصفحة للمدير فقط</h2></section>`; return; }
     onReady({ user, staff, role, owner });
+    alertBar(role, root);
   });
+}
+
+/* تنبيه عند الدخول: عدد الملاحظات التي تنتظر الوكيل أو الموجه */
+async function alertBar(role, root) {
+  if (!["deputy", "counselor", "admin"].includes(role) || document.body.dataset.noalert) return;
+  const parts = [];
+  try {
+    if (role === "deputy" || role === "admin") { const n = (await getCountFromServer(query(collection(db, "cases"), where("status", "==", "open")))).data().count; if (n) parts.push(`${n === 1 ? "ملاحظة واحدة" : n === 2 ? "ملاحظتان" : n + (n <= 10 ? " ملاحظات" : " ملاحظة")} بانتظار الوكيل`); }
+    if (role === "counselor" || role === "admin") { const n = (await getCountFromServer(query(collection(db, "cases"), where("cPending", "==", true)))).data().count; if (n) parts.push(`${n === 1 ? "مخالفة واحدة" : n === 2 ? "مخالفتان" : n + (n <= 10 ? " مخالفات" : " مخالفة")} بانتظار رأي الموجه أو معالجته`); }
+  } catch (e) { return; }
+  if (!parts.length) return;
+  document.querySelectorAll(".alertbar").forEach((x) => x.remove());
+  const el = document.createElement("div"); el.className = "alertbar"; el.setAttribute("role", "alert");
+  el.innerHTML = `<span>🔔 ${parts.map(esc).join(" · ")}</span><a href="dash.html#queue">فتح لوحة المتابعة</a>`;
+  root.parentNode.insertBefore(el, root);
 }

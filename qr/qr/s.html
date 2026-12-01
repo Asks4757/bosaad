@@ -14,6 +14,7 @@
 </div>
 <script type="module">
 import { $, esc, gate, db, toast, fmtDate, TYPES, school, CRITERIA, SEMS, WHO, critOf, canCrit, canRecordRole, todayISO, hijri } from "./common.js";
+import { caseHTML, wireCases, DEGREES } from "./cases.js";
 import { doc, getDoc, setDoc, collection, query, where, limit, getDocs, addDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 if (school) document.title = "بطاقة الطالب · " + school;
@@ -55,15 +56,18 @@ gate($("root"), $("who"), async (ctx) => {
         <p class="muted" id="xHint"></p>
       </div>
       <div id="freeRow" style="display:flex;flex-direction:column;gap:10px">
-      <label class="f">المادة<input id="subject" value="${esc(last.subject || ctx.staff.subject || "")}" maxlength="60"></label>
+      <label class="f" id="degRow">النوع<select id="deg"><option value="">ملاحظة سلوكية</option>${Object.entries(DEGREES).map(([k, v]) => `<option value="${k}">مخالفة سلوكية: ${v}</option>`).join("")}</select></label>
+      <p class="muted" id="degHint" hidden>درجة المخالفة حسب قواعد السلوك والمواظبة. تصل للوكيل، ومن الدرجة الثانية فأكثر تُحال بعد معالجته للموجه الطلابي.</p>
+      <label class="f" id="subjRow">المادة<input id="subject" value="${esc(last.subject || ctx.staff.subject || "")}" maxlength="60"></label>
       <label class="f"><span id="noteLabel">ملاحظة</span><textarea id="note" maxlength="500"></textarea></label>
       </div>
       <button class="btn primary block" id="save" type="button">حفظ الرصد</button>
       <p class="msg" id="rm"></p>
     </section>` : ""}
+    <section class="panel" id="csP"><h2>الملاحظات والمخالفات</h2><div class="list" id="csList"><p class="muted">جارٍ التحميل…</p></div></section>
     <section class="panel" id="bxP"><h2>السلوك المتميز</h2><div class="list" id="bxList"><p class="muted">جارٍ التحميل…</p></div></section>
     <section class="panel" id="pjP"><h2>المشاريع</h2><div class="list" id="pjList"><p class="muted">جارٍ التحميل…</p></div></section>
-    <section class="panel"><div class="row" style="justify-content:space-between"><h2>سجل الطالب</h2><span class="muted" id="sum"></span></div><div class="list" id="list"><p class="muted">جارٍ التحميل…</p></div></section>`;
+    <section class="panel"><div class="row" style="justify-content:space-between"><h2>سجل سابق</h2><span class="muted" id="sum"></span></div><div class="list" id="list"><p class="muted">جارٍ التحميل…</p></div></section>`;
 
   const syncType = () => {
     if (!canRec) return;
@@ -71,6 +75,7 @@ gate($("root"), $("who"), async (ctx) => {
     const sc = TYPES[type].score, pj = type === "project", ex = type === "excellence";
     $("scoreRow").hidden = !sc || pj || ex; $("projRow").hidden = !pj; $("freeRow").hidden = pj || ex; $("excRow").hidden = !ex;
     $("noteLabel").textContent = sc ? "ملاحظة (اختياري)" : "الملاحظة";
+    $("degRow").hidden = type !== "behavior"; $("degHint").hidden = type !== "behavior"; $("subjRow").hidden = type === "behavior";
     $("note").placeholder = type === "behavior" ? "مثال: تأخر عن الحصة الثالثة" : type === "academic" ? "مثال: لم يحضر الكتاب، ويحتاج متابعة في الواجبات" : "";
   };
   if (canRec) {
@@ -80,6 +85,7 @@ gate($("root"), $("who"), async (ctx) => {
       const m = (c, t) => { $("rm").className = "msg " + c; $("rm").textContent = t; };
       if (type === "project") return saveProject(m);
       if (type === "excellence") return saveExc(m);
+      if (type === "behavior" || type === "academic") return saveCase(m);
       const sc = TYPES[type].score, note = $("note").value.trim(), subject = $("subject").value.trim();
       let score = null, maxScore = null;
       if (sc) {
@@ -106,7 +112,7 @@ gate($("root"), $("who"), async (ctx) => {
     rows.sort((a, b) => (b.at ? b.at.toMillis() : Date.now()) - (a.at ? a.at.toMillis() : Date.now()));
     const n = (t) => rows.filter((r) => r.type === t).length;
     $("sum").textContent = rows.length ? `${n("project")} مشروع · ${n("excellence")} سلوك متميز · ${n("behavior") + n("academic")} ملاحظة` : "";
-    if (!rows.length) { $("list").innerHTML = `<p class="muted">لا يوجد رصد لهذا الطالب بعد.</p>`; return; }
+    if (!rows.length) { $("list").closest(".panel").hidden = true; return; }
     const now = Date.now();
     $("list").innerHTML = rows.map((r) => {
       const mine = r.by === ctx.user.uid && r.at && now - r.at.toMillis() < 864e5;
@@ -206,6 +212,28 @@ gate($("root"), $("who"), async (ctx) => {
   if (canRec) { $("xSem").onchange = fillCrit; $("xCrit").onchange = syncCrit; }
   loadExc();
 
+  /* ===== الملاحظات والمخالفات: المعلم يرصد، الوكيل يعالج، الموجه يبدي رأيه أو يعالج ===== */
+  let cs = [];
+  async function loadCases() {
+    try { cs = (await getDocs(query(collection(db, "cases"), where("code", "==", code)))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+    catch (e) { $("csList").innerHTML = `<p class="msg err">تعذّر تحميل الملاحظات.</p>`; return; }
+    cs.sort((a, b) => (b.at ? b.at.toMillis() : Date.now()) - (a.at ? a.at.toMillis() : Date.now()));
+    $("csList").innerHTML = cs.length ? cs.map((c) => caseHTML(c, ctx)).join("") : `<p class="muted">لا توجد ملاحظات على الطالب.</p>`;
+    wireCases($("csList"), ctx, cs, loadCases);
+  }
+  async function saveCase(m) {
+    const note = $("note").value.trim(), degree = type === "behavior" && $("deg").value ? +$("deg").value : null;
+    let full = note; if (type === "academic" && $("subject").value.trim()) full = $("subject").value.trim() + ": " + note;
+    if (note.length < 3) return m("err", "اكتب الملاحظة.");
+    $("save").disabled = true;
+    try {
+      await addDoc(collection(db, "cases"), { code, cls: stu.grade + "|" + stu.cls, kind: type, degree, note: full.slice(0, 500), by: ctx.user.uid, byName: ctx.staff.name, at: serverTimestamp(), status: "open", cPending: false });
+      last.type = type; keepLast(); $("note").value = ""; $("deg").value = ""; m("", ""); toast("حُفظت الملاحظة ووصلت للوكيل"); await loadCases();
+    } catch (e) { m("err", "لم تُحفظ. تأكد من الإنترنت ومن صلاحيتك ثم أعد المحاولة."); }
+    $("save").disabled = false;
+  }
+  loadCases();
+
   async function loadReport() {
     let r = null;
     try { const d = await getDoc(doc(db, "reports", code)); r = d.exists() ? d.data() : null; }
@@ -221,7 +249,7 @@ gate($("root"), $("who"), async (ctx) => {
 
 function askCode() {
   $("root").innerHTML = `<section class="panel"><h2>افتح بطاقة طالب</h2><p class="muted">امسح الكيو ار الموجود على طاولة الطالب بكاميرا الجوال، أو اكتب الرمز المطبوع تحته.</p>
-    <label class="f">الرمز<input id="codeIn" dir="ltr" placeholder="XXXX-XXXX" autocapitalize="characters"></label><button class="btn primary" id="go" type="button">فتح</button><p class="msg" id="cm"></p></section>`;
+    <label class="f">الرمز<input id="codeIn" dir="ltr" placeholder="XXXX-XXXX" autocapitalize="characters"></label><button class="btn primary" id="go" type="button">فتح</button><p class="msg" id="cm"></p><p><a href="dash.html">أو ابحث عن الطالب بالاسم أو الفصل</a></p></section>`;
   $("go").onclick = () => { const c = normCode($("codeIn").value); if (!c) { $("cm").className = "msg err"; $("cm").textContent = "الرمز 8 خانات، مثل AB23-CD45."; return; } location.search = "?c=" + c; };
 }
 </script>

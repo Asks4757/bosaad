@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>لوحة المتابعة</title>
+<link rel="stylesheet" href="common.css">
+<style>
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tabs button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.tabs .n{display:inline-block;min-width:20px;border-radius:999px;background:var(--danger);color:#fff;font-size:12px;padding:0 6px;margin-inline-start:4px}
+.res a{display:flex;justify-content:space-between;gap:8px;padding:10px 4px;border-top:1px solid var(--line);color:var(--ink);text-decoration:none}
+.res a:first-child{border-top:none}
+.res a:hover{background:var(--accent-soft)}
+</style>
+</head>
+<body data-noalert="1">
+<div class="wrap">
+  <header class="top"><h1>لوحة المتابعة</h1><div class="who" id="who"></div></header>
+  <main id="root" style="display:flex;flex-direction:column;gap:14px"><p class="muted">جارٍ التحميل…</p></main>
+</div>
+<script type="module">
+import { $, esc, gate, db, school } from "./common.js";
+import { caseHTML, wireCases } from "./cases.js";
+import { collection, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
+const gradeRank = (g) => { const st = /ثانوي/.test(g) ? 3 : /متوسط/.test(g) ? 2 : 1, o = ORD.findIndex((w) => String(g).startsWith(w)); return st * 100 + (o < 0 ? 99 : o); };
+const norm = (t) => String(t || "").replace(/[إأآا]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/\s+/g, " ").trim();
+let ctx, students = [], smap = new Map(), tab = null;
+
+gate($("root"), $("who"), async (c) => {
+  ctx = c;
+  if (school) document.title = "لوحة المتابعة · " + school;
+  try { students = (await getDocs(collection(db, "students"))).docs.map((d) => ({ code: d.id, ...d.data() })); }
+  catch (e) { $("root").innerHTML = `<p class="msg err">تعذّر تحميل الطلاب.</p>`; return; }
+  students.sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || String(a.cls).localeCompare(String(b.cls), "ar", { numeric: true }) || a.name.localeCompare(b.name, "ar"));
+  smap = new Map(students.map((s) => [s.code, s]));
+  const classes = []; students.forEach((s) => { const k = s.grade + "|" + s.cls; if (!classes.includes(k)) classes.push(k); });
+  const r = ctx.role, dep = r === "deputy" || r === "admin", cou = r === "counselor" || r === "admin", rec = r !== "view";
+  const tabs = [dep && ["open", "بانتظار الوكيل"], cou && ["coun", "بانتظار الموجه"], (dep || cou) && ["recent", "الأحدث"], rec && ["mine", "ملاحظاتي"]].filter(Boolean);
+  tab = tabs.length ? tabs[0][0] : null;
+  $("root").innerHTML = `
+    <section class="panel"><h2>بحث عن طالب</h2>
+      <p class="muted">بدون مسح الكيو ار: اكتب جزءاً من الاسم أو اختر الفصل، ثم افتح بطاقة الطالب.</p>
+      <div class="grid2"><label class="f">الاسم<input id="q" type="search" autocomplete="off" placeholder="مثال: فهد الشمري"></label>
+        <label class="f">الفصل<select id="cl"><option value="">كل الفصول</option>${classes.map((k) => { const [g, c] = k.split("|"); return `<option value="${esc(k)}">${esc(g)} — فصل ${esc(c)}</option>`; }).join("")}</select></label></div>
+      <div class="res" id="res"></div></section>
+    ${tabs.length ? `<section class="panel" id="queue"><h2>الملاحظات والمخالفات</h2>
+      <div class="tabs" role="group">${tabs.map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${t}<span class="n" id="n_${k}" hidden></span></button>`).join("")}</div>
+      <div class="list" id="cases"><p class="muted">جارٍ التحميل…</p></div></section>` : ""}
+    <section class="panel"><h2>روابط</h2>
+      <p><a href="s.html">فتح بطاقة طالب بالرمز</a></p><p><a href="excellence.html">السلوك المتميز</a></p><p><a href="projects.html">المشاريع</a></p>${r === "admin" ? `<p><a href="admin.html">إدارة الرصد والمعلمين</a></p>` : ""}</section>`;
+  const search = () => {
+    const q = norm($("q").value), cl = $("cl").value;
+    if (!q && !cl) { $("res").innerHTML = ""; return; }
+    const hits = students.filter((s) => (!cl || s.grade + "|" + s.cls === cl) && (!q || q.split(" ").every((w) => norm(s.name).includes(w)))).slice(0, 60);
+    $("res").innerHTML = hits.length ? hits.map((s) => `<a href="s.html?c=${esc(s.code)}"><b>${esc(s.name)}</b><span class="muted">${esc(s.grade)} — فصل ${esc(s.cls)}</span></a>`).join("") : `<p class="muted">لا يوجد طالب بهذا الاسم.</p>`;
+  };
+  $("q").oninput = search; $("cl").onchange = search;
+  document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); loadCases(); });
+  if (tab) loadCases();
+}, { need: "view" });
+
+async function fetchTab(k) {
+  const col = collection(db, "cases");
+  const q = k === "open" ? query(col, where("status", "==", "open"), limit(300))
+    : k === "coun" ? query(col, where("cPending", "==", true), limit(300))
+    : k === "mine" ? query(col, where("by", "==", ctx.user.uid), limit(200))
+    : query(col, orderBy("at", "desc"), limit(150));
+  const rows = (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+  rows.sort((a, b) => (b.at ? b.at.toMillis() : Date.now()) - (a.at ? a.at.toMillis() : Date.now()));
+  return rows;
+}
+async function loadCases() {
+  let rows;
+  try { rows = await fetchTab(tab); } catch (e) { $("cases").innerHTML = `<p class="msg err">تعذّر التحميل.</p>`; return; }
+  $("cases").innerHTML = rows.length ? rows.map((c) => caseHTML(c, ctx, smap.get(c.code) || { name: c.code, grade: "", cls: "" })).join("")
+    : `<p class="muted">${tab === "open" ? "لا توجد ملاحظات بانتظار الوكيل." : tab === "coun" ? "لا توجد مخالفات بانتظار الموجه." : "لا توجد ملاحظات."}</p>`;
+  wireCases($("cases"), ctx, rows, loadCases);
+  for (const k of ["open", "coun"]) {
+    const el = $("n_" + k); if (!el) continue;
+    let n = rows.length;
+    if (k !== tab) { try { n = (await getCountFromServer(query(collection(db, "cases"), k === "open" ? where("status", "==", "open") : where("cPending", "==", true)))).data().count; } catch (e) { n = 0; } }
+    el.textContent = n; el.hidden = !n;
+  }
+}
+</script>
+</body>
+</html>

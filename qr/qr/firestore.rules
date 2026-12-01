@@ -197,6 +197,57 @@ service cloud.firestore {
       allow delete: if isAdmin() || (canRecord() && resource.data.by == request.auth.uid);
     }
 
+    // ---------- الملاحظات والمخالفات ومعالجتها ----------
+    // cases/{auto}: code, cls, kind (behavior | academic), degree (null أو 1..5 للمخالفة السلوكية), note, by, byName, at, status ('open' | 'done'), cPending
+    //   الوكيل: dNote, dBy, dName, dAt  ثم status = 'done' («تمت المعالجة»)
+    //   الموجه (للمخالفات من الدرجة الثانية فأكثر بعد معالجة الوكيل): cAct ('opinion' | 'treatment'), cNote, cBy, cName, cAt
+    match /cases/{cid} {
+      allow read: if canView();
+      allow create: if canRecord()
+        && request.resource.data.keys().hasOnly(['code', 'cls', 'kind', 'degree', 'note', 'by', 'byName', 'at', 'status', 'cPending'])
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.code))
+        && request.resource.data.cls == stuOf(request.resource.data.code).grade + '|' + stuOf(request.resource.data.code).cls
+        && request.resource.data.kind in ['behavior', 'academic']
+        && (request.resource.data.degree == null
+            || (request.resource.data.kind == 'behavior' && request.resource.data.degree is int
+                && request.resource.data.degree >= 1 && request.resource.data.degree <= 5))
+        && str(request.resource.data.note, 500) && request.resource.data.note.size() >= 3
+        && request.resource.data.by == request.auth.uid
+        && str(request.resource.data.byName, 80)
+        && request.resource.data.at == request.time
+        && request.resource.data.status == 'open'
+        && request.resource.data.cPending == false;
+
+      // الوكيل يكتب ملاحظته أو «تمت المعالجة». عند المعالجة تُحال المخالفة من الدرجة الثانية فأكثر للموجه
+      allow update: if (isDeputy()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dNote', 'dBy', 'dName', 'dAt', 'status', 'cPending'])
+          && str(request.resource.data.dNote, 500)
+          && request.resource.data.dBy == request.auth.uid
+          && str(request.resource.data.dName, 80)
+          && request.resource.data.dAt == request.time
+          && request.resource.data.status in ['open', 'done']
+          && (resource.data.status == 'open' || request.resource.data.status == 'done')
+          && request.resource.data.cPending == (request.resource.data.status == 'done'
+              && resource.data.degree != null && resource.data.degree >= 2 && !('cAct' in resource.data)))
+        // الموجه: إبداء الرأي أو المعالجة بعد معالجة الوكيل
+        || (isCounselor()
+          && resource.data.status == 'done'
+          && resource.data.degree != null && resource.data.degree >= 2
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cAct', 'cNote', 'cBy', 'cName', 'cAt', 'cPending'])
+          && request.resource.data.cAct in ['opinion', 'treatment']
+          && str(request.resource.data.cNote, 500) && request.resource.data.cNote.size() >= 3
+          && request.resource.data.cBy == request.auth.uid
+          && str(request.resource.data.cName, 80)
+          && request.resource.data.cAt == request.time
+          && request.resource.data.cPending == false);
+
+      // الحذف: المدير، أو صاحب الرصد خلال 24 ساعة قبل أن يكتب الوكيل شيئاً
+      allow delete: if isAdmin()
+        || (canRecord() && resource.data.by == request.auth.uid
+            && resource.data.status == 'open' && !('dBy' in resource.data)
+            && request.time < resource.data.at + duration.value(24, 'h'));
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
