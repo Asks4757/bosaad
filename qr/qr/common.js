@@ -5,7 +5,9 @@ import {
   signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, ADMIN_EMAILS, SCHOOL_NAME } from "./firebase-config.js";
+import * as CFG from "./firebase-config.js";
+const { firebaseConfig, SCHOOL_NAME } = CFG;
+const ADMIN_EMAILS = CFG.ADMIN_EMAILS || [], ADMIN_HASHES = CFG.ADMIN_EMAIL_HASHES || [];
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -83,7 +85,14 @@ function registerHTML(user) {
   </section>`;
 }
 
-const isOwnerEmail = (user) => !!user && user.emailVerified && ADMIN_EMAILS.map((x) => String(x).toLowerCase()).includes(String(user.email || "").toLowerCase());
+/* بريد المدير يُحفظ في الإعدادات مشفّراً (SHA-256) حتى لا يظهر في المستودع العام */
+async function isOwnerEmail(user) {
+  if (!user || !user.emailVerified) return false;
+  const e = String(user.email || "").trim().toLowerCase();
+  if (ADMIN_EMAILS.map((x) => String(x).toLowerCase()).includes(e)) return true;
+  try { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(e)); const h = Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join(""); return ADMIN_HASHES.includes(h); }
+  catch (err) { return false; }
+}
 
 /* يعرض الدخول أو التسجيل أو الانتظار، ثم يستدعي onReady عند اكتمال الصلاحية */
 export function gate(root, header, onReady, { need = "view" } = {}) {
@@ -100,7 +109,7 @@ export function gate(root, header, onReady, { need = "view" } = {}) {
     let staff = null;
     try { const s = await getDoc(doc(db, "staff", user.uid)); staff = s.exists() ? s.data() : null; }
     catch (e) { root.innerHTML = `<p class="msg err">تعذّر الاتصال بقاعدة البيانات. تأكد من الإنترنت ثم حدّث الصفحة.</p>`; return; }
-    const owner = isOwnerEmail(user);
+    const owner = await isOwnerEmail(user);
     if (!staff) {
       root.innerHTML = registerHTML(user);
       $("rBtn").onclick = async () => {

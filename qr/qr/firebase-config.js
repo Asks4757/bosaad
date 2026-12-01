@@ -11,8 +11,10 @@ export const firebaseConfig = {
   appId: ""
 };
 
-// بريد المدير، ليُعرض له رابط صفحة الإدارة (الصلاحية الفعلية تحددها قواعد الأمان)
+// بريد المدير (الصلاحية الفعلية تحددها قواعد الأمان في Firebase)
 export const ADMIN_EMAILS = [];
+// بريد المدير مشفّراً بـ SHA-256 حتى لا يظهر في المستودع العام
+export const ADMIN_EMAIL_HASHES = ["ada741879950312656f6a0db7f8053fe2ce8851467901b6d8dcf81984aaaca7e"];
 
 // اسم المدرسة كما يظهر في الصفحات
 export const SCHOOL_NAME = "";
