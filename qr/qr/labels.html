@@ -128,6 +128,7 @@ code{font-family:Consolas,monospace;font-size:13px}
       </label>
     </div>
     <label class="chk"><input type="checkbox" id="perClass" checked> بدء كل فصل في صفحة جديدة</label>
+    <label class="chk"><input type="checkbox" id="tri" checked> الاسم الثلاثي فقط (الاسم واسم الأب والعائلة)</label>
     <label class="chk"><input type="checkbox" id="guides"> طباعة خطوط القص (للورق العادي)</label>
     <div><p style="margin-bottom:6px">الفصول:</p><div class="classes" id="classes"></div></div>
     <div class="row">
@@ -2752,7 +2753,7 @@ const PREF = "desk-qr-labels-v1";
 let students = [], codes = new Map(), offClasses = new Set();
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREF) || "{}"); } catch (e) { return {}; } })();
-const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout: $("layout").value, style2: $("style").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked })); } catch (e) { /* التخزين غير متاح */ } };
+const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout: $("layout").value, style2: $("style").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked, tri: $("tri").checked })); } catch (e) { /* التخزين غير متاح */ } };
 if (prefs.base) $("base").value = prefs.base;
 else if (/^https?:$/.test(location.protocol)) $("base").value = new URL("s.html?c=", location.href).href;
 if (prefs.school) $("school").value = prefs.school;
@@ -2761,6 +2762,7 @@ if (prefs.style2) $("style").value = prefs.style2;
 if (prefs.copies) $("copies").value = prefs.copies;
 if (prefs.perClass != null) $("perClass").checked = prefs.perClass;
 if (prefs.guides != null) $("guides").checked = prefs.guides;
+if (prefs.tri != null) $("tri").checked = prefs.tri;
 
 /* رمز ثابت لكل طالب: HMAC-SHA256(العبارة السرية، رقم الطالب) بأبجدية لا تلتبس حروفها */
 const ALPH = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -2775,6 +2777,18 @@ async function makeCodes(secret) {
   }
 }
 const linkOf = (code) => { const b = $("base").value.trim(); return b ? b + encodeURIComponent(code) : code; };
+/* الاسم الثلاثي: الاسم الأول + اسم الأب + العائلة (آخر الاسم) */
+function triName(full) {
+  const raw = String(full || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean), t = [];
+  for (let i = 0; i < raw.length; i++) {
+    const w = raw[i], nx = raw[i + 1];
+    if (/^(بن|ابن|بنت)$/.test(w)) continue;
+    if (nx && /^(عبد|أبو|ابو|آل|ال)$/.test(w)) { t.push(w + " " + nx); i++; continue; }
+    t.push(w);
+  }
+  return t.length <= 3 ? t.join(" ") : [t[0], t[1], t[t.length - 1]].join(" ");
+}
+const shownName = (s) => $("tri").checked ? triName(s.name) : s.name;
 const classKey = (s) => s.grade + " — فصل " + s.cls;
 
 function qrSvg(text, mm) {
@@ -2808,8 +2822,8 @@ function render() {
   }
   sheet.innerHTML = pages.map((pg) => `<div class="page" style="grid-template-columns:repeat(${cols},${w}mm);grid-template-rows:repeat(${rows},${h}mm)">` +
     pg.map((s) => { const code = codes.get(s.sid);
-      if (plate) return `<div class="lab plate${guides ? "" : " guides-off"}"><div class="txt"><div class="nm" style="font-size:${pt * 2}pt">${esc(s.name)}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}</div><div class="qrbox">${qrSvg(linkOf(code), pqr.toFixed(1))}<div class="cd">${esc(code)}</div></div></div>`;
-      return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(s.name)}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
+      if (plate) return `<div class="lab plate${guides ? "" : " guides-off"}"><div class="txt"><div class="nm" style="font-size:${pt * 2}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}</div><div class="qrbox">${qrSvg(linkOf(code), pqr.toFixed(1))}<div class="cd">${esc(code)}</div></div></div>`;
+      return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(shownName(s))}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
     `</div>`).join("");
   $("prevnote").textContent = `${picked.length} طالباً، ${pages.length} ${pages.length === 1 ? "صفحة" : "صفحات"}. اطبع بمقاس A4 وبدون هوامش وبمقياس 100%.`;
   fit(); fitNames(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitNames);
@@ -2847,7 +2861,7 @@ async function onSecret() {
 }
 $("secret").addEventListener("input", () => { clearTimeout(secretTimer); secretTimer = setTimeout(onSecret, 250); });
 ["base", "school"].forEach((id) => $(id).addEventListener("input", () => { savePrefs(); render(); }));
-["style", "layout", "copies", "perClass", "guides"].forEach((id) => $(id).addEventListener("change", () => { savePrefs(); render(); }));
+["style", "layout", "copies", "perClass", "guides", "tri"].forEach((id) => $(id).addEventListener("change", () => { savePrefs(); render(); }));
 
 $("file").addEventListener("change", async (e) => {
   const file = e.target.files[0]; if (!file) return;
