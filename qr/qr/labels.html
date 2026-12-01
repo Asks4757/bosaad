@@ -86,7 +86,7 @@ code{font-family:Consolas,monospace;font-size:13px}
 
   <section class="panel">
     <h2>1. قائمة الطلاب من نور</h2>
-    <p>ارفع ملف «StudentGuidance» نفسه الذي ترفعه في أداة التقرير الشامل (xls أو xlsx).</p>
+    <p>إذا كانت قائمة الطلاب مرفوعة في أداة التقرير الشامل على هذا المتصفح فإنها تُحمّل هنا تلقائياً. أو ارفع ملف «StudentGuidance» من نور (xls أو xlsx).</p>
     <div class="row"><input type="file" id="file" accept=".xls,.xlsx,.html,.htm"></div>
     <p class="msg" id="m1"></p>
   </section>
@@ -2878,6 +2878,23 @@ $("file").addEventListener("change", async (e) => {
   renderClasses();
   await onSecret();
 });
+
+/* قائمة الطلاب المحفوظة في أداة «التقرير الشامل» على هذا المتصفح (نفس الموقع) تُحمّل تلقائياً */
+function loadFromTool() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem("noor-excellence-tool-v1") || "null"); } catch (e) { return false; }
+  if (!st || !Array.isArray(st.students) || !st.students.length) return false;
+  const list = st.students.filter((s) => s && s.sid && s.name).map((s) => ({ sid: String(s.sid), name: s.name, grade: s.grade || "غير محدد", go: s.go || 0, cls: String(s.cls || "1") }));
+  if (!list.length) return false;
+  list.sort((a, b) => a.go - b.go || String(a.cls).localeCompare(String(b.cls), "ar", { numeric: true }) || a.name.localeCompare(b.name, "ar"));
+  students = list; offClasses = new Set();
+  if (!$("school").value.trim() && st.school) { $("school").value = st.school; savePrefs(); }
+  const nCls = new Set(list.map(classKey)).size;
+  msg("m1", "ok", `حُمّلت قائمة الطلاب المحفوظة في أداة التقرير الشامل: ${list.length} طالباً في ${nCls} ${nCls > 10 ? "فصلاً" : "فصول"}. لتحديثها ارفع ملف نور هنا أو في الأداة.`);
+  renderClasses();
+  return true;
+}
+loadFromTool();
 
 $("print").addEventListener("click", () => window.print());
 $("csv").addEventListener("click", () => {
