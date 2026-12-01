@@ -44,6 +44,12 @@ code{font-family:Consolas,monospace;font-size:13px}
 .lab .cl{font-size:9pt;color:#333}
 .lab .sc{font-size:7pt;color:#666}
 .lab .cd{font-family:Consolas,monospace;font-size:7pt;color:#666;direction:ltr}
+/* لوحة اسم الطاولة: الاسم كبير بجانب الكيو ار */
+.lab.plate{flex-direction:row;justify-content:space-between;align-items:center;text-align:right;padding:3mm 5mm;gap:4mm}
+.lab.plate .txt{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:center;gap:1.5mm;overflow:hidden}
+.lab.plate .nm{line-height:1.2}
+.lab.plate .cl{font-size:11pt}
+.lab.plate .qrbox{flex:none;display:flex;flex-direction:column;align-items:center;gap:.5mm}
 .prevnote{color:var(--muted);font-size:13px;text-align:center}
 @media (max-width:860px){.page{transform-origin:top center}}
 @media print{
@@ -94,8 +100,15 @@ code{font-family:Consolas,monospace;font-size:13px}
   <section class="panel">
     <h2>3. الطباعة</h2>
     <div class="grid">
+      <label class="f">شكل الملصق
+        <select id="style">
+          <option value="plate" selected>لوحة طاولة: الاسم كبير بجانب الكيو ار</option>
+          <option value="square">مربع: الكيو ار وتحته الاسم</option>
+        </select>
+      </label>
       <label class="f">مقاس الملصقات (ورقة A4)
         <select id="layout">
+          <option value="1x4">4 لوحات (1 × 4) — 210 × 74 مم</option>
           <option value="3x8">24 ملصقاً (3 × 8) — 70 × 37 مم</option>
           <option value="3x7">21 ملصقاً (3 × 7) — 70 × 42 مم</option>
           <option value="2x5" selected>10 ملصقات (2 × 5) — 105 × 59 مم</option>
@@ -2734,11 +2747,12 @@ const PREF = "desk-qr-labels-v1";
 let students = [], codes = new Map(), offClasses = new Set();
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREF) || "{}"); } catch (e) { return {}; } })();
-const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout: $("layout").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked })); } catch (e) { /* التخزين غير متاح */ } };
+const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify({ base: $("base").value.trim(), school: $("school").value.trim(), layout: $("layout").value, style: $("style").value, copies: $("copies").value, perClass: $("perClass").checked, guides: $("guides").checked })); } catch (e) { /* التخزين غير متاح */ } };
 if (prefs.base) $("base").value = prefs.base;
 else if (/^https?:$/.test(location.protocol)) $("base").value = new URL("s.html?c=", location.href).href;
 if (prefs.school) $("school").value = prefs.school;
-if (prefs.layout) $("layout").value = prefs.layout;
+if (prefs.layout) $("layout").value = prefs.layout; else $("layout").value = "1x4";
+if (prefs.style) $("style").value = prefs.style;
 if (prefs.copies) $("copies").value = prefs.copies;
 if (prefs.perClass != null) $("perClass").checked = prefs.perClass;
 if (prefs.guides != null) $("guides").checked = prefs.guides;
@@ -2766,7 +2780,7 @@ function qrSvg(text, mm) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${mm}mm" height="${mm}mm" shape-rendering="crispEdges" role="img" aria-label="رمز الطالب"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-const LAYOUTS = { "3x8": [3, 8, 8], "3x7": [3, 7, 9], "2x5": [2, 5, 13], "2x4": [2, 4, 14] };
+const LAYOUTS = { "1x4": [1, 4, 16], "3x8": [3, 8, 8], "3x7": [3, 7, 9], "2x5": [2, 5, 13], "2x4": [2, 4, 14] };
 function render() {
   window.dispatchEvent(new Event("labels-changed"));
   const ready = students.length > 0 && codes.size > 0;
@@ -2776,6 +2790,7 @@ function render() {
   if (!ready) { sheet.innerHTML = ""; $("prevnote").textContent = students.length ? "اكتب العبارة السرية لتظهر الملصقات." : ""; return; }
   const [cols, rows, pt] = LAYOUTS[$("layout").value], per = cols * rows;
   const w = 210 / cols, h = 297 / rows, qr = Math.max(14, Math.min(w - 8, h * 0.6));
+  const plate = $("style").value === "plate", pqr = Math.max(14, Math.min(h - 12, w * 0.38));
   const copies = +$("copies").value, school = $("school").value.trim(), guides = $("guides").checked;
   const picked = students.filter((s) => !offClasses.has(classKey(s)));
   const groups = [];
@@ -2787,10 +2802,20 @@ function render() {
     for (let i = 0; i < labels.length; i += per) pages.push(labels.slice(i, i + per));
   }
   sheet.innerHTML = pages.map((pg) => `<div class="page" style="grid-template-columns:repeat(${cols},${w}mm);grid-template-rows:repeat(${rows},${h}mm)">` +
-    pg.map((s) => { const code = codes.get(s.sid); return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(s.name)}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
+    pg.map((s) => { const code = codes.get(s.sid);
+      if (plate) return `<div class="lab plate${guides ? "" : " guides-off"}"><div class="txt"><div class="nm" style="font-size:${pt * 2}pt">${esc(s.name)}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}</div><div class="qrbox">${qrSvg(linkOf(code), pqr.toFixed(1))}<div class="cd">${esc(code)}</div></div></div>`;
+      return `<div class="lab${guides ? "" : " guides-off"}">${qrSvg(linkOf(code), qr.toFixed(1))}<div class="nm" style="font-size:${pt}pt">${esc(s.name)}</div><div class="cl">${esc(classKey(s))}</div>${school && rows <= 5 ? `<div class="sc">${esc(school)}</div>` : ""}<div class="cd">${esc(code)}</div></div>`; }).join("") +
     `</div>`).join("");
   $("prevnote").textContent = `${picked.length} طالباً، ${pages.length} ${pages.length === 1 ? "صفحة" : "صفحات"}. اطبع بمقاس A4 وبدون هوامش وبمقياس 100%.`;
-  fit();
+  fit(); fitNames();
+}
+/* تصغير خط الاسم حتى يتسع في مساحة الملصق */
+function fitNames() {
+  document.querySelectorAll(".lab").forEach((lab) => {
+    const nm = lab.querySelector(".nm"), box = lab.querySelector(".txt") || lab; let pt = parseFloat(nm.style.fontSize);
+    const tooBig = () => box.scrollHeight > box.clientHeight + 1 || nm.scrollWidth > nm.clientWidth + 1 || nm.offsetHeight > parseFloat(getComputedStyle(nm).lineHeight) * 2.3;
+    for (let i = 0; i < 60 && pt > 7 && tooBig(); i++) { pt -= 0.5; nm.style.fontSize = pt + "pt"; }
+  });
 }
 function fit() {
   const avail = $("sheetWrap").clientWidth, px = 210 * 96 / 25.4, z = Math.min(1, avail / px);
@@ -2817,7 +2842,7 @@ async function onSecret() {
 }
 $("secret").addEventListener("input", () => { clearTimeout(secretTimer); secretTimer = setTimeout(onSecret, 250); });
 ["base", "school"].forEach((id) => $(id).addEventListener("input", () => { savePrefs(); render(); }));
-["layout", "copies", "perClass", "guides"].forEach((id) => $(id).addEventListener("change", () => { savePrefs(); render(); }));
+["style", "layout", "copies", "perClass", "guides"].forEach((id) => $(id).addEventListener("change", () => { savePrefs(); render(); }));
 
 $("file").addEventListener("change", async (e) => {
   const file = e.target.files[0]; if (!file) return;
