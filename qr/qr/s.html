@@ -14,7 +14,7 @@
 </div>
 <script type="module">
 import { $, esc, gate, db, toast, fmtDate, TYPES, school } from "./common.js";
-import { doc, getDoc, collection, query, where, limit, getDocs, addDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { doc, getDoc, setDoc, collection, query, where, limit, getDocs, addDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 if (school) document.title = "بطاقة الطالب · " + school;
 const CODE_RE = /^[2-9A-Z]{4}-[2-9A-Z]{4}$/;
@@ -40,17 +40,27 @@ gate($("root"), $("who"), async (ctx) => {
       <h2>رصد جديد</h2>
       <div class="seg" role="group" aria-label="نوع الرصد">${Object.entries(TYPES).map(([k, t]) => `<button type="button" data-t="${k}" aria-pressed="${k === type}">${t.label}</button>`).join("")}</div>
       <div class="grid2" id="scoreRow"><label class="f">الدرجة<input id="score" type="number" inputmode="decimal" min="0" max="100" step="0.5"></label><label class="f">من<input id="maxScore" type="number" inputmode="decimal" min="1" max="100" step="1" value="${esc(last.max || 10)}"></label></div>
+      <div id="projRow" hidden style="display:flex;flex-direction:column;gap:10px">
+        <label class="f">المشروع<select id="pSel"></select></label>
+        <div class="grid2"><label class="f">الدرجة<input id="pScore" type="number" inputmode="decimal" min="0" step="0.5"></label>
+          <label class="f" style="flex-direction:row;align-items:center;gap:8px;padding-top:22px"><input id="pMiss" type="checkbox" style="width:auto"> لم يسلّم</label></div>
+        <p class="muted" id="pHint"></p>
+      </div>
+      <div id="freeRow" style="display:flex;flex-direction:column;gap:10px">
       <label class="f">المادة<input id="subject" value="${esc(last.subject || ctx.staff.subject || "")}" maxlength="60"></label>
       <label class="f"><span id="noteLabel">ملاحظة</span><textarea id="note" maxlength="500"></textarea></label>
+      </div>
       <button class="btn primary block" id="save" type="button">حفظ الرصد</button>
       <p class="msg" id="rm"></p>
     </section>` : ""}
+    <section class="panel" id="pjP"><h2>المشاريع</h2><div class="list" id="pjList"><p class="muted">جارٍ التحميل…</p></div></section>
     <section class="panel"><div class="row" style="justify-content:space-between"><h2>سجل الطالب</h2><span class="muted" id="sum"></span></div><div class="list" id="list"><p class="muted">جارٍ التحميل…</p></div></section>`;
 
   const syncType = () => {
     if (!canRec) return;
     document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === type)));
-    const sc = TYPES[type].score; $("scoreRow").hidden = !sc;
+    const sc = TYPES[type].score, pj = type === "project";
+    $("scoreRow").hidden = !sc || pj; $("projRow").hidden = !pj; $("freeRow").hidden = pj;
     $("noteLabel").textContent = sc ? "ملاحظة (اختياري)" : "الملاحظة";
     $("note").placeholder = type === "behavior" ? "مثال: تأخر عن الحصة الثالثة" : type === "academic" ? "مثال: لم يحضر الكتاب، ويحتاج متابعة في الواجبات" : "";
   };
@@ -59,6 +69,7 @@ gate($("root"), $("who"), async (ctx) => {
     syncType();
     $("save").onclick = async () => {
       const m = (c, t) => { $("rm").className = "msg " + c; $("rm").textContent = t; };
+      if (type === "project") return saveProject(m);
       const sc = TYPES[type].score, note = $("note").value.trim(), subject = $("subject").value.trim();
       let score = null, maxScore = null;
       if (sc) {
@@ -100,6 +111,40 @@ gate($("root"), $("who"), async (ctx) => {
     });
   }
   loadList(); loadReport();
+
+  /* ===== المشاريع: من صفحة المشاريع، ورصدها من البطاقة ===== */
+  const TERMS = { 1: "الفترة الأولى", 2: "الفترة الثانية" };
+  let projs = [], pmap = new Map();
+  async function loadProjects() {
+    try {
+      projs = (await getDocs(query(collection(db, "projects"), where("classes", "array-contains", stu.grade + "|" + stu.cls)))).docs.map((d) => ({ id: d.id, ...d.data() }));
+      pmap = new Map((await getDocs(query(collection(db, "pscores"), where("code", "==", code)))).docs.map((d) => [d.data().pid, d.data().score]));
+    } catch (e) { $("pjList").innerHTML = `<p class="msg err">تعذّر تحميل المشاريع.</p>`; return; }
+    projs.sort((a, b) => a.term - b.term || a.subject.localeCompare(b.subject, "ar"));
+    $("pjList").innerHTML = projs.length ? projs.map((p) => { const has = pmap.has(p.id), v = pmap.get(p.id);
+      return `<div class="item"><div class="h"><span><span class="t">${esc(p.title)}</span> <span class="meta">${esc(p.subject)} · ${TERMS[p.term]}</span></span><span>${!has ? `<span class="meta">لم يُرصد</span>` : v == null ? `<span class="tag behavior">لم يسلّم</span>` : `<b>${esc(v)} من ${esc(p.maxScore)}</b>`}</span></div></div>`; }).join("")
+      : `<p class="muted">لا توجد مشاريع لفصل هذا الطالب بعد.</p>`;
+    if (!canRec) return;
+    const mine = projs.filter((p) => ctx.role === "admin" || p.by === ctx.user.uid);
+    $("pSel").innerHTML = mine.length ? mine.map((p) => `<option value="${esc(p.id)}">${esc(p.title)} · ${esc(p.subject)} · ${TERMS[p.term]}</option>`).join("") : `<option value="">لا توجد مشاريع لك في هذا الفصل</option>`;
+    const sync = () => { const p = mine.find((x) => x.id === $("pSel").value); if (!p) { $("pHint").innerHTML = `أضف المشروع أولاً من <a href="projects.html">صفحة المشاريع</a>.`; return; }
+      const has = pmap.has(p.id), v = pmap.get(p.id); $("pScore").max = p.maxScore; $("pScore").value = has && v != null ? v : ""; $("pMiss").checked = has && v == null; $("pScore").disabled = $("pMiss").checked;
+      $("pHint").textContent = `الدرجة من ${p.maxScore}.` + (has ? " مرصود سابقاً، والحفظ يعدّل الدرجة." : ""); };
+    $("pSel").onchange = sync; $("pMiss").onchange = () => { $("pScore").disabled = $("pMiss").checked; if ($("pMiss").checked) $("pScore").value = ""; }; sync();
+  }
+  async function saveProject(m) {
+    const p = projs.find((x) => x.id === $("pSel").value);
+    if (!p) return m("err", "لا يوجد مشروع لك في هذا الفصل. أضفه من صفحة المشاريع.");
+    let score = null;
+    if (!$("pMiss").checked) { score = Number($("pScore").value); if ($("pScore").value === "" || !isFinite(score) || score < 0 || score > p.maxScore) return m("err", `اكتب درجة من 0 إلى ${p.maxScore}، أو ضع علامة «لم يسلّم».`); }
+    $("save").disabled = true;
+    try {
+      await setDoc(doc(db, "pscores", p.id + "_" + code), { pid: p.id, code, score, by: ctx.user.uid, byName: ctx.staff.name, at: serverTimestamp() });
+      m("", ""); toast("حُفظت درجة المشروع"); await loadProjects();
+    } catch (e) { m("err", "لم تُحفظ الدرجة. تأكد من الإنترنت ثم أعد المحاولة."); }
+    $("save").disabled = false;
+  }
+  loadProjects();
 
   async function loadReport() {
     let r = null;

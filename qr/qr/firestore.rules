@@ -83,6 +83,48 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ---------- المشاريع (فترتان) ----------
+    // projects/{pid}: title, subject, term (1|2), maxScore, classes (قائمة "الصف|الفصل"), by, byName, createdAt
+    function projOk(d) {
+      return str(d.title, 100) && d.title.size() >= 2
+        && str(d.subject, 60)
+        && d.maxScore is number && d.maxScore > 0 && d.maxScore <= 100
+        && d.classes is list && d.classes.size() >= 1 && d.classes.size() <= 60;
+    }
+    match /projects/{pid} {
+      allow read: if canView();
+      allow create: if canRecord()
+        && request.resource.data.keys().hasOnly(['title', 'subject', 'term', 'maxScore', 'classes', 'by', 'byName', 'createdAt'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.term in [1, 2]
+        && str(request.resource.data.byName, 80)
+        && request.resource.data.createdAt == request.time
+        && projOk(request.resource.data);
+      allow update: if (isAdmin() || (canRecord() && resource.data.by == request.auth.uid))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'subject', 'maxScore', 'classes'])
+        && projOk(request.resource.data);
+      allow delete: if isAdmin() || (canRecord() && resource.data.by == request.auth.uid);
+    }
+
+    // pscores/{pid_code}: pid, code, score (رقم، أو null = لم يسلّم), by, byName, at
+    function projOf(pid) { return get(/databases/$(database)/documents/projects/$(pid)).data; }
+    match /pscores/{sid} {
+      allow read: if canView();
+      allow create, update: if canRecord()
+        && request.resource.data.keys().hasOnly(['pid', 'code', 'score', 'by', 'byName', 'at'])
+        && sid == request.resource.data.pid + '_' + request.resource.data.code
+        && exists(/databases/$(database)/documents/projects/$(request.resource.data.pid))
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.code))
+        && (isAdmin() || projOf(request.resource.data.pid).by == request.auth.uid)
+        && request.resource.data.by == request.auth.uid
+        && str(request.resource.data.byName, 80)
+        && request.resource.data.at == request.time
+        && (request.resource.data.score == null
+            || (request.resource.data.score is number && request.resource.data.score >= 0
+                && request.resource.data.score <= projOf(request.resource.data.pid).maxScore));
+      allow delete: if isAdmin() || (canRecord() && projOf(resource.data.pid).by == request.auth.uid);
+    }
+
     // ---------- الرصد ----------
     // entries/{id}: code, type, score, maxScore, note, subject, by, byName, at
     match /entries/{id} {

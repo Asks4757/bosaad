@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>المشاريع</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="cairo.css">
+<style>
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tabs button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.pj{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-top:1px solid var(--line)}
+.pj:first-child{border-top:none}
+.pj .h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.pj .t{font-weight:700;font-size:17px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+.cls{display:flex;flex-wrap:wrap;gap:6px}
+.cls label{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.cls input{width:auto}
+.ghead{font-size:13px;color:var(--muted);margin-top:6px;display:flex;gap:8px;align-items:center}
+.sc td input[type=number]{width:80px;padding:6px 8px}
+.sc td input[type=checkbox]{width:auto}
+.sc tr.miss td{color:var(--muted)}
+.mx td,.mx th{text-align:center;white-space:nowrap}
+.mx td:nth-child(2),.mx th:nth-child(2){text-align:right}
+.no{color:var(--danger)}
+#printArea{display:none}
+@media print{
+  @page{size:A4;margin:12mm}
+  body{background:#fff;color:#000}
+  .wrap{display:none!important}
+  #printArea{display:block;font-family:"Cairo",Tahoma,sans-serif}
+  #printArea .pg{page-break-after:always;break-after:page}
+  #printArea .pg:last-child{page-break-after:auto;break-after:auto}
+  #printArea h2{margin:0 0 2mm;font-size:16pt}
+  #printArea .meta{font-size:10pt;color:#444;margin-bottom:4mm}
+  #printArea table{width:100%;border-collapse:collapse;font-size:10pt}
+  #printArea th,#printArea td{border:0.3mm solid #999;padding:1.5mm 2mm;text-align:center}
+  #printArea td:nth-child(2),#printArea th:nth-child(2){text-align:right}
+  #printArea .cert{width:100%;height:265mm;border:2mm double #1f6b52;padding:14mm;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center}
+  #printArea.land .cert{height:180mm}
+  .cert .top{width:100%;display:flex;justify-content:space-between;font-size:11pt;color:#333}
+  .cert h1{font-size:34pt;color:#1f6b52;margin:0}
+  .cert .nm{font-size:26pt;font-weight:700;margin:2mm 0}
+  .cert p{font-size:15pt;line-height:1.9;margin:0}
+  .cert .sig{width:100%;display:flex;justify-content:space-around;font-size:12pt}
+  .cert .sig div{min-width:50mm;border-top:0.3mm solid #666;padding-top:2mm}
+}
+</style>
+</head>
+<body>
+<div class="wrap wide">
+  <header class="top"><h1>المشاريع</h1><div class="who" id="who"></div></header>
+  <main id="root" style="display:flex;flex-direction:column;gap:14px"><p class="muted">جارٍ التحميل…</p></main>
+</div>
+<div id="printArea"></div>
+<script type="module">
+import { $, esc, gate, db, toast, school } from "./common.js";
+import { collection, getDocs, doc, addDoc, updateDoc, deleteDoc, query, where, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { xlsx } from "./xlsx.js";
+
+const TERMS = { 1: "الفترة الأولى", 2: "الفترة الثانية" };
+const ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
+const gradeRank = (g) => { const st = /ثانوي/.test(g) ? 3 : /متوسط/.test(g) ? 2 : 1, o = ORD.findIndex((w) => String(g).startsWith(w)); return st * 100 + (o < 0 ? 99 : o); };
+const ckey = (s) => s.grade + "|" + s.cls;
+const clabel = (k) => { const [g, c] = k.split("|"); return g + " — فصل " + c; };
+const LS = "rasd-proj-ui";
+const ui = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch (e) { return {}; } })();
+const keepUi = () => { try { localStorage.setItem(LS, JSON.stringify(ui)); } catch (e) { /* غير متاح */ } };
+if (!ui.term) ui.term = 1;
+
+let ctx, students = [], byClass = new Map(), classKeys = [], projects = [], scores = new Map();
+
+gate($("root"), $("who"), async (c) => {
+  ctx = c;
+  if (school) document.title = "المشاريع · " + school;
+  $("root").innerHTML = `<p class="muted">جارٍ تحميل الطلاب والمشاريع…</p>`;
+  try {
+    students = (await getDocs(collection(db, "students"))).docs.map((d) => ({ code: d.id, ...d.data() }));
+  } catch (e) { $("root").innerHTML = `<p class="msg err">تعذّر تحميل الطلاب.</p>`; return; }
+  students.sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || String(a.cls).localeCompare(String(b.cls), "ar", { numeric: true }) || a.name.localeCompare(b.name, "ar"));
+  byClass = new Map(); students.forEach((s) => { const k = ckey(s); if (!byClass.has(k)) byClass.set(k, []); byClass.get(k).push(s); });
+  classKeys = Array.from(byClass.keys());
+  if (!students.length) { $("root").innerHTML = `<p class="msg warn">لم تُرفع قائمة الطلاب بعد. يرفعها المدير من صفحة ملصقات الطاولات.</p>`; return; }
+  await loadProjects();
+  home();
+}, { need: "record" });
+
+const isAdmin = () => ctx.role === "admin";
+async function loadProjects() {
+  const q = isAdmin() ? collection(db, "projects") : query(collection(db, "projects"), where("by", "==", ctx.user.uid));
+  projects = (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+  projects.sort((a, b) => (b.createdAt ? b.createdAt.toMillis() : 0) - (a.createdAt ? a.createdAt.toMillis() : 0));
+}
+async function loadScores(pids) {
+  const need = pids.filter((p) => !scores.has(p));
+  await Promise.all(need.map(async (pid) => {
+    const m = new Map();
+    (await getDocs(query(collection(db, "pscores"), where("pid", "==", pid)))).docs.forEach((d) => { const x = d.data(); m.set(x.code, x.score); });
+    scores.set(pid, m);
+  }));
+}
+const termBar = () => `<div class="tabs" role="group" aria-label="الفترة">${[1, 2].map((t) => `<button type="button" data-term="${t}" aria-pressed="${ui.term === t}">${TERMS[t]}</button>`).join("")}</div>`;
+const wireTerm = (fn) => document.querySelectorAll("[data-term]").forEach((b) => b.onclick = () => { ui.term = +b.dataset.term; keepUi(); fn(); });
+const countIn = (p) => p.classes.reduce((n, k) => n + (byClass.get(k) || []).length, 0);
+
+/* ================= الصفحة الرئيسية للمشاريع ================= */
+async function home() {
+  const mine = projects.filter((p) => p.term === ui.term);
+  await loadScores(mine.map((p) => p.id));
+  $("root").innerHTML = `
+    <section class="panel">
+      <div class="row" style="justify-content:space-between">${termBar()}
+        <div class="row">${isAdmin() ? `<button class="btn" id="goRep" type="button">التقارير والطباعة</button>` : ""}<button class="btn primary" id="newP" type="button">+ مشروع جديد</button></div></div>
+    </section>
+    <section class="panel"><h2>${isAdmin() ? "كل المشاريع" : "مشاريعي"} · ${TERMS[ui.term]}</h2>
+      <div id="plist">${mine.length ? mine.map((p) => {
+        const n = countIn(p), m = scores.get(p.id) || new Map(), done = Array.from(m.values()).filter((v) => v != null).length, rec = m.size;
+        return `<div class="pj"><div class="h"><span class="t">${esc(p.title)}</span><span class="muted">${esc(p.subject)} · من ${esc(p.maxScore)}${isAdmin() ? " · " + esc(p.byName) : ""}</span></div>
+          <div class="muted">${p.classes.map(clabel).map(esc).join("، ")}</div>
+          <div class="bar" title="رُصد ${rec} من ${n}"><i style="width:${n ? Math.round(rec / n * 100) : 0}%"></i></div>
+          <div class="h"><span class="muted">رُصد ${rec} من ${n} · سلّم ${done}</span>
+            <span class="row">${p.by === ctx.user.uid || isAdmin() ? `<button class="btn small primary" data-rec="${esc(p.id)}" type="button">رصد الدرجات</button><button class="btn small" data-ed="${esc(p.id)}" type="button">تعديل</button><button class="btn small danger" data-del="${esc(p.id)}" type="button">حذف</button>` : ""}</span></div></div>`;
+      }).join("") : `<p class="muted">لا توجد مشاريع في ${TERMS[ui.term]} بعد. اضغط «مشروع جديد».</p>`}</div>
+    </section>`;
+  wireTerm(home);
+  $("newP").onclick = () => editor(null);
+  if ($("goRep")) $("goRep").onclick = reports;
+  document.querySelectorAll("[data-rec]").forEach((b) => b.onclick = () => recorder(projects.find((p) => p.id === b.dataset.rec)));
+  document.querySelectorAll("[data-ed]").forEach((b) => b.onclick = () => editor(projects.find((p) => p.id === b.dataset.ed)));
+  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    const p = projects.find((x) => x.id === b.dataset.del);
+    if (!confirm(`حذف مشروع «${p.title}» ودرجاته؟`)) return;
+    try {
+      const sc = await getDocs(query(collection(db, "pscores"), where("pid", "==", p.id)));
+      const docs = sc.docs.map((d) => d.ref);
+      for (let i = 0; i < docs.length; i += 400) { const bt = writeBatch(db); docs.slice(i, i + 400).forEach((r) => bt.delete(r)); await bt.commit(); }
+      await deleteDoc(doc(db, "projects", p.id));
+      projects = projects.filter((x) => x !== p); scores.delete(p.id); toast("حُذف المشروع"); home();
+    } catch (e) { toast("تعذّر الحذف."); }
+  });
+}
+
+/* ================= إضافة مشروع أو تعديله ================= */
+function editor(p) {
+  const sel = new Set(p ? p.classes : []);
+  const grades = []; classKeys.forEach((k) => { const g = k.split("|")[0]; if (!grades.includes(g)) grades.push(g); });
+  $("root").innerHTML = `<section class="panel">
+    <h2>${p ? "تعديل مشروع" : "مشروع جديد"} · ${TERMS[p ? p.term : ui.term]}</h2>
+    <label class="f">اسم المشروع<input id="pTitle" maxlength="100" value="${esc(p ? p.title : "")}" placeholder="مثال: بحث عن الطاقة المتجددة"></label>
+    <div class="grid2">
+      <label class="f">المادة<input id="pSubj" maxlength="60" value="${esc(p ? p.subject : ui.subject || ctx.staff.subject || "")}"></label>
+      <label class="f">الدرجة العظمى<input id="pMax" type="number" inputmode="decimal" min="1" max="100" value="${esc(p ? p.maxScore : ui.max || 10)}"></label>
+    </div>
+    <div><p class="muted" style="margin-bottom:6px">الفصول:</p>
+      ${grades.map((g) => `<div class="ghead"><b>${esc(g)}</b><button class="btn link" type="button" data-allg="${esc(g)}">الكل</button></div>
+        <div class="cls">${classKeys.filter((k) => k.startsWith(g + "|")).map((k) => `<label><input type="checkbox" data-k="${esc(k)}" ${sel.has(k) ? "checked" : ""}>فصل ${esc(k.split("|")[1])}</label>`).join("")}</div>`).join("")}
+    </div>
+    <div class="row"><button class="btn primary" id="pSave" type="button">حفظ</button><button class="btn" id="pBack" type="button">رجوع</button></div>
+    <p class="msg" id="pMsg"></p></section>`;
+  document.querySelectorAll("[data-allg]").forEach((b) => b.onclick = () => { const boxes = Array.from(document.querySelectorAll(`[data-k^="${CSS.escape(b.dataset.allg)}|"]`)); const on = !boxes.every((x) => x.checked); boxes.forEach((x) => { x.checked = on; }); });
+  $("pBack").onclick = home;
+  $("pSave").onclick = async () => {
+    const m = (c, t) => { $("pMsg").className = "msg " + c; $("pMsg").textContent = t; };
+    const title = $("pTitle").value.trim(), subject = $("pSubj").value.trim(), maxScore = Number($("pMax").value);
+    const classes = Array.from(document.querySelectorAll("[data-k]:checked")).map((x) => x.dataset.k);
+    if (title.length < 2) return m("err", "اكتب اسم المشروع.");
+    if (!subject) return m("err", "اكتب المادة.");
+    if (!isFinite(maxScore) || maxScore <= 0 || maxScore > 100) return m("err", "الدرجة العظمى من 1 إلى 100.");
+    if (!classes.length) return m("err", "اختر فصلاً واحداً على الأقل.");
+    $("pSave").disabled = true;
+    try {
+      if (p) { await updateDoc(doc(db, "projects", p.id), { title, subject, maxScore, classes }); Object.assign(p, { title, subject, maxScore, classes }); }
+      else {
+        const r = await addDoc(collection(db, "projects"), { title, subject, term: ui.term, maxScore, classes, by: ctx.user.uid, byName: ctx.staff.name, createdAt: serverTimestamp() });
+        projects.unshift({ id: r.id, title, subject, term: ui.term, maxScore, classes, by: ctx.user.uid, byName: ctx.staff.name });
+      }
+      ui.subject = subject; ui.max = maxScore; keepUi(); toast("حُفظ المشروع"); home();
+    } catch (e) { $("pSave").disabled = false; m("err", "تعذّر الحفظ. إن خفّضت الدرجة العظمى فتأكد أن الدرجات المرصودة لا تتجاوزها."); }
+  };
+}
+
+/* ================= رصد درجات فصل كامل ================= */
+async function recorder(p, cls) {
+  await loadScores([p.id]);
+  const m = scores.get(p.id);
+  cls = cls && p.classes.includes(cls) ? cls : p.classes[0];
+  const list = byClass.get(cls) || [];
+  $("root").innerHTML = `<section class="panel">
+    <div class="row" style="justify-content:space-between"><div><h2>${esc(p.title)}</h2><p class="muted">${esc(p.subject)} · ${TERMS[p.term]} · الدرجة من ${esc(p.maxScore)}</p></div><button class="btn" id="rBack" type="button">رجوع</button></div>
+    <label class="f">الفصل<select id="rCls">${p.classes.map((k) => `<option value="${esc(k)}" ${k === cls ? "selected" : ""}>${esc(clabel(k))} (${(byClass.get(k) || []).length})</option>`).join("")}</select></label>
+    <div class="row"><button class="btn small" id="rFull" type="button">الدرجة الكاملة لمن لم يُرصد</button><span class="muted">اكتب الدرجة، أو ضع علامة «لم يسلّم».</span></div>
+    <div class="scroll"><table class="sc"><thead><tr><th>م</th><th>الطالب</th><th>الدرجة</th><th>لم يسلّم</th></tr></thead><tbody>
+      ${list.map((s, i) => { const v = m.get(s.code), miss = m.has(s.code) && v == null; return `<tr data-code="${esc(s.code)}" class="${miss ? "miss" : ""}"><td>${i + 1}</td><td>${esc(s.name)}</td>
+        <td><input type="number" inputmode="decimal" min="0" max="${esc(p.maxScore)}" step="0.5" value="${v != null ? esc(v) : ""}" ${miss ? "disabled" : ""} aria-label="درجة ${esc(s.name)}"></td>
+        <td><input type="checkbox" ${miss ? "checked" : ""} aria-label="${esc(s.name)} لم يسلّم"></td></tr>`; }).join("")}
+    </tbody></table></div>
+    <button class="btn primary block" id="rSave" type="button">حفظ درجات الفصل</button>
+    <p class="msg" id="rMsg"></p></section>`;
+  $("rBack").onclick = home;
+  $("rCls").onchange = () => recorder(p, $("rCls").value);
+  document.querySelectorAll(".sc tbody tr").forEach((tr) => {
+    const [num, ck] = tr.querySelectorAll("input");
+    ck.onchange = () => { num.disabled = ck.checked; tr.classList.toggle("miss", ck.checked); if (ck.checked) num.value = ""; };
+  });
+  $("rFull").onclick = () => document.querySelectorAll(".sc tbody tr").forEach((tr) => { const [num, ck] = tr.querySelectorAll("input"); if (!ck.checked && num.value === "") num.value = p.maxScore; });
+  $("rSave").onclick = async () => {
+    const msg = (c, t) => { $("rMsg").className = "msg " + c; $("rMsg").textContent = t; };
+    const ops = [];
+    for (const tr of document.querySelectorAll(".sc tbody tr")) {
+      const code = tr.dataset.code, [num, ck] = tr.querySelectorAll("input");
+      let val;
+      if (ck.checked) val = null;
+      else if (num.value === "") continue;
+      else { val = Number(num.value); if (!isFinite(val) || val < 0 || val > p.maxScore) { num.focus(); return msg("err", `درجة غير صحيحة لـ ${tr.children[1].textContent}. الدرجة من 0 إلى ${p.maxScore}.`); } }
+      if (m.has(code) && m.get(code) === val) continue;
+      ops.push({ code, val });
+    }
+    if (!ops.length) return msg("warn", "لا توجد تغييرات للحفظ.");
+    $("rSave").disabled = true; msg("", "جارٍ الحفظ…");
+    try {
+      for (let i = 0; i < ops.length; i += 400) {
+        const bt = writeBatch(db);
+        ops.slice(i, i + 400).forEach((o) => bt.set(doc(db, "pscores", p.id + "_" + o.code), { pid: p.id, code: o.code, score: o.val, by: ctx.user.uid, byName: ctx.staff.name, at: serverTimestamp() }));
+        await bt.commit();
+      }
+      ops.forEach((o) => m.set(o.code, o.val));
+      msg("ok", `حُفظت ${ops.length} درجة.`); toast("حُفظت الدرجات");
+    } catch (e) { msg("err", "تعذّر الحفظ. تأكد من الإنترنت ثم أعد المحاولة."); }
+    $("rSave").disabled = false;
+  };
+}
+
+/* ================= تقارير المدير ================= */
+async function reports() {
+  const ps = projects.filter((p) => p.term === ui.term);
+  await loadScores(ps.map((p) => p.id));
+  const used = classKeys.filter((k) => ps.some((p) => p.classes.includes(k)));
+  if (ui.rcls && !used.includes(ui.rcls) && ui.rcls !== "*") ui.rcls = "*";
+  const pick = ui.rcls || "*";
+  $("root").innerHTML = `<section class="panel">
+      <div class="row" style="justify-content:space-between">${termBar()}<button class="btn" id="back" type="button">رجوع للمشاريع</button></div>
+      <label class="f">الفصل<select id="rc"><option value="*">كل الفصول</option>${used.map((k) => `<option value="${esc(k)}" ${k === pick ? "selected" : ""}>${esc(clabel(k))}</option>`).join("")}</select></label>
+      <div class="row">
+        <button class="btn primary" id="prList" type="button">طباعة كشف المشاريع</button>
+        <button class="btn" id="xl" type="button">تصدير Excel لأداة التقرير الشامل</button>
+        <button class="btn" id="cert" type="button">طباعة شهادات التعزيز</button>
+      </div>
+      <p class="muted">كشف Excel: ورقة لكل فصل، و«✓» لمن سلّم. ارفعه في الأداة الرئيسية من قسم «المشاريع». الأداة تحتاج مشروعين على الأقل في الفصل.</p>
+      <p class="muted">شهادات التعزيز لمن سلّم كل مشاريع الفترة في فصله.</p>
+      <p class="msg" id="rpm"></p>
+    </section>
+    <div id="mats"></div>`;
+  wireTerm(reports);
+  $("back").onclick = home;
+  $("rc").onchange = () => { ui.rcls = $("rc").value; keepUi(); reports(); };
+  const keys = pick === "*" ? used : [pick];
+  const data = keys.map((k) => {
+    const pj = ps.filter((p) => p.classes.includes(k)).sort((a, b) => a.subject.localeCompare(b.subject, "ar") || a.title.localeCompare(b.title, "ar"));
+    const rows = (byClass.get(k) || []).map((s) => { const cells = pj.map((p) => { const m = scores.get(p.id); return !m.has(s.code) ? undefined : m.get(s.code); }); return { s, cells, all: pj.length > 0 && cells.every((v) => v != null) }; });
+    return { k, pj, rows };
+  });
+  const cell = (v, p) => v === undefined ? `<span class="muted">—</span>` : v === null ? `<span class="no">لم يسلّم</span>` : `${esc(v)}`;
+  $("mats").innerHTML = data.length ? data.map((d) => `<section class="panel"><h2>${esc(clabel(d.k))}</h2><div class="scroll"><table class="mx"><thead><tr><th>م</th><th>الطالب</th>${d.pj.map((p) => `<th>${esc(p.subject)}<br><span class="muted">${esc(p.title)} (${esc(p.maxScore)})</span></th>`).join("")}</tr></thead><tbody>
+      ${d.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.s.name)}</td>${r.cells.map((v, j) => `<td>${cell(v, d.pj[j])}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`).join("")
+    : `<section class="panel"><p class="muted">لا توجد مشاريع في ${TERMS[ui.term]}.</p></section>`;
+
+  $("prList").onclick = () => {
+    if (!data.length) return;
+    const pa = $("printArea"); pa.className = "";
+    pa.innerHTML = data.map((d) => `<div class="pg"><h2>كشف المشاريع · ${esc(clabel(d.k))}</h2><div class="meta">${esc(school || "")} · ${TERMS[ui.term]}</div>
+      <table><thead><tr><th>م</th><th>الطالب</th>${d.pj.map((p) => `<th>${esc(p.subject)}<br>${esc(p.title)} (${esc(p.maxScore)})</th>`).join("")}</tr></thead><tbody>
+      ${d.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.s.name)}</td>${r.cells.map((v) => `<td>${v === undefined ? "" : v === null ? "لم يسلّم" : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`).join("");
+    window.print();
+  };
+  $("xl").onclick = () => {
+    const ok = data.filter((d) => d.pj.length >= 2);
+    if (!ok.length) { $("rpm").className = "msg warn"; $("rpm").textContent = "لا يوجد فصل فيه مشروعان على الأقل، والأداة الرئيسية تحتاج ذلك."; return; }
+    const used = new Set();
+    const sheets = ok.map((d) => {
+      let nm = clabel(d.k).replace(/[\\/?*[\]:]/g, " ").replace(" — ", " ").slice(0, 31); while (used.has(nm)) nm = nm.slice(0, 29) + "_" + used.size; used.add(nm);
+      return { name: nm, widths: [6, 34].concat(d.pj.map(() => 18)),
+        rows: [{ s: 2, cells: [school || "المشاريع"] }, { s: 0, cells: [TERMS[ui.term]] }, { s: 0, cells: [clabel(d.k)] },
+          { s: 1, cells: ["م", "اسم الطالب"].concat(d.pj.map((p) => p.subject + ": " + p.title)) }]
+          .concat(d.rows.map((r, i) => ({ s: 3, cells: [i + 1, r.s.name].concat(r.cells.map((v) => v != null ? "✓" : "✗")) }))) };
+    });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(xlsx(sheets)); a.download = `المشاريع - ${TERMS[ui.term]}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+    const skipped = data.length - ok.length;
+    $("rpm").className = "msg ok"; $("rpm").textContent = `صُدّر ${ok.length} فصلاً.` + (skipped ? ` لم يُصدَّر ${skipped} لأن فيه أقل من مشروعين.` : "");
+  };
+  $("cert").onclick = () => {
+    const list = []; data.forEach((d) => d.rows.forEach((r) => { if (r.all) list.push({ s: r.s, n: d.pj.length }); }));
+    if (!list.length) { $("rpm").className = "msg warn"; $("rpm").textContent = "لا يوجد طالب سلّم كل مشاريع الفترة بعد."; return; }
+    const pa = $("printArea"); pa.className = "";
+    pa.innerHTML = list.map((x) => `<div class="pg"><div class="cert">
+      <div class="top"><span>المملكة العربية السعودية<br>وزارة التعليم<br>${esc(school || "")}</span><span>${TERMS[ui.term]}</span></div>
+      <div><h1>شهادة تعزيز</h1></div>
+      <div><p>يسرّ إدارة ${esc(school || "المدرسة")} أن تمنح الطالب</p><div class="nm">${esc(x.s.name)}</div>
+        <p>${esc(x.s.grade)} — فصل ${esc(x.s.cls)}</p>
+        <p>هذه الشهادة تقديراً لالتزامه بتسليم جميع مشاريعه (${x.n}) في ${TERMS[ui.term]}،<br>متمنين له دوام التميّز والنجاح.</p></div>
+      <div class="sig"><div>الموجه الطلابي</div><div>مدير المدرسة</div></div></div></div>`).join("");
+    window.print();
+  };
+}
+</script>
+</body>
+</html>
