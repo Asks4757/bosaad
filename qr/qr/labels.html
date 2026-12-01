@@ -2779,7 +2779,16 @@ async function makeCodes(secret) {
     let c = ""; for (let i = 0; i < 8; i++) c += ALPH[sig[i] % ALPH.length];
     codes.set(s.sid, c.slice(0, 4) + "-" + c.slice(4));
   }
+  const chk = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("check")));
+  checkCode = Array.from(chk.slice(0, 6)).map((x) => x.toString(16).padStart(2, "0")).join("");
 }
+let checkCode = "";
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* غير متاح */ } };
+/* بصمة القائمة الحالية: العبارة السرية + الرموز. تُحفظ بعد الرفع لنعرف هل المطبوع مرفوع */
+const listPrint = () => checkCode + ":" + students.map((s) => codes.get(s.sid)).sort().join(",");
+window.labelsMarkUploaded = () => lsSet("desk-qr-uploaded", String(listPrint().length) + ":" + listPrint().slice(0, 200) + ":" + listPrint().slice(-200));
+const isUploaded = () => lsGet("desk-qr-uploaded") === String(listPrint().length) + ":" + listPrint().slice(0, 200) + ":" + listPrint().slice(-200);
 const linkOf = (code) => { const b = $("base").value.trim(); return b ? b + encodeURIComponent(code) : code; };
 /* الاسم الثلاثي: الاسم الأول + اسم الأب + العائلة (آخر الاسم) */
 function triName(full) {
@@ -2860,7 +2869,12 @@ async function onSecret() {
   const v = $("secret").value;
   codes = new Map();
   if (v.length < 8) { msg("m3", v ? "warn" : "", v ? "العبارة السرية قصيرة: اكتب 8 أحرف فأكثر." : ""); render(); return; }
-  try { await makeCodes(v); msg("m3", "", ""); }
+  try {
+    await makeCodes(v); msg("m3", "", "");
+    const prev = lsGet("desk-qr-check");
+    if (!prev) lsSet("desk-qr-check", checkCode);
+    else if (prev !== checkCode) msg("m3", "warn", "تنبيه: هذه العبارة السرية تختلف عن العبارة التي استخدمتها سابقاً، فرموز الكيو ار ستختلف عن الملصقات المطبوعة من قبل. إن كان هذا خطأً فاكتب العبارة القديمة.");
+  }
   catch (e) { msg("m3", "err", "المتصفح لا يدعم توليد الرموز هنا. افتح الصفحة في Edge أو Chrome حديث."); }
   render();
 }
@@ -2901,7 +2915,18 @@ function loadFromTool() {
 }
 loadFromTool();
 
-$("print").addEventListener("click", () => window.print());
+$("print").addEventListener("click", async () => {
+  /* لا طباعة لملصقات رموزها غير مرفوعة إلى قاعدة البيانات */
+  if (!isUploaded()) {
+    if (window.labelsUpload) {
+      msg("m3", "", "جارٍ رفع القائمة إلى قاعدة البيانات قبل الطباعة…");
+      const ok = await window.labelsUpload();
+      if (!ok) { msg("m3", "err", "لم تُرفع القائمة، فلم تُطبع الملصقات. تأكد من الإنترنت ثم أعد المحاولة."); return; }
+      msg("m3", "ok", "رُفعت القائمة إلى قاعدة البيانات.");
+    } else if (!confirm("القائمة بهذه الرموز لم تُرفع إلى قاعدة البيانات بعد، فلن تعمل الملصقات عند المسح.\nادخل بحساب المدير في القسم 4 أسفل الصفحة ليتم الرفع تلقائياً.\n\nهل تريد الطباعة على أي حال (للتجربة فقط)؟")) return;
+  }
+  window.print();
+});
 $("csv").addEventListener("click", () => {
   const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
   const lines = [["الرمز", "رقم الطالب", "اسم الطالب", "الصف", "الفصل", "الرابط"].map(q).join(",")];
@@ -2925,10 +2950,11 @@ gate(root, who, () => {
   const btn = document.getElementById("upBtn"), m = (c, t) => { const el = document.getElementById("upMsg"); el.className = "msg " + c; el.textContent = t; };
   const sync = () => { const d = window.labelsData ? window.labelsData() : null; btn.disabled = !(d && d.students.length && d.codes.size); };
   window.addEventListener("labels-changed", sync); sync();
-  btn.onclick = async () => {
+  const upload = async (ask) => {
     const { students, codes } = window.labelsData();
+    if (!students.length || !codes.size) return false;
     const prune = document.getElementById("upPrune").checked;
-    if (!confirm(`رفع ${students.length} طالباً إلى Firebase؟` + (prune ? "\nوسيُحذف من ليس في هذه القائمة." : ""))) return;
+    if (ask && !confirm(`رفع ${students.length} طالباً إلى Firebase؟` + (prune ? "\nوسيُحذف من ليس في هذه القائمة." : ""))) return false;
     btn.disabled = true; m("", "جارٍ الرفع…");
     try {
       const keep = new Set(), ops = [];
@@ -2944,11 +2970,15 @@ gate(root, who, () => {
       for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); ops.slice(i, i + 400).forEach((f) => f(b)); await b.commit(); }
       m("ok", `رُفع ${students.length} طالباً.` + (removed ? ` وحُذف ${removed} لم يعودوا في القائمة.` : "") + " تستطيع الآن توزيع الملصقات.");
       toast("اكتمل الرفع");
+      if (window.labelsMarkUploaded) window.labelsMarkUploaded();
+      sync(); return true;
     } catch (e) {
       m("err", "تعذّر الرفع. تأكد أنك دخلت بحساب المدير، وأن العبارة السرية مكتوبة، ثم أعد المحاولة.");
     }
-    sync();
+    sync(); return false;
   };
+  btn.onclick = () => upload(true);
+  window.labelsUpload = () => upload(false);
 }, { need: "admin" });
 </script>
 </body></html>
