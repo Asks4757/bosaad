@@ -173,6 +173,10 @@ body.tmode .steps,body.tmode #modnav,body.tmode #gradebar,body.tmode footer,body
 .hunits{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
 .hunit{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .hunit h3{margin:0 0 8px;font-size:15px}
+.hprow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);cursor:pointer}
+.hprow:first-of-type{border-top:0}
+.hprow.hp-off{opacity:.45}
+.hprow .hc{color:var(--mut,#666);font-size:12px;margin-inline-start:auto}
 .hrow{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
 .hrow:first-of-type{border-top:0}
 .hrow .hn{font-weight:600;font-size:14px;min-width:0}
@@ -419,6 +423,8 @@ details.certset summary{cursor:pointer;font-family:var(--display);font-weight:50
   body[data-print="certs"]{padding:0;background:#fff}
   body[data-print="certs"] .wrap,body[data-print="certs"] .overlay,body[data-print="certs"] .toast{display:none!important}
   body[data-print="certs"] #certs{display:block}
+  body[data-print="h100"] #modHonor > section:not(#hPerf){display:none!important}
+  body[data-print="h100"] #hPerf .hp-off{display:none!important}
   body[data-print="msgrep"]{padding:0;background:#fff}
   body[data-print="msgrep"] .wrap,body[data-print="msgrep"] .overlay,body[data-print="msgrep"] .toast{display:none!important}
   body[data-print="msgrep"] #msgRep{display:block}
@@ -664,6 +670,11 @@ details.certset summary{cursor:pointer;font-family:var(--display);font-weight:50
       <div class="phead"><h2 id="hAllTitle">الطلاب المتميزون</h2><div class="row no-print"><button class="btn small primary" type="button" id="hPrintAll">طباعة شهادات المتميزين</button></div></div>
       <p class="note" id="hMeta"></p>
       <div class="hunits" id="hUnits"></div>
+    </section>
+    <section class="panel" id="hPerf" hidden aria-labelledby="hPerfTitle">
+      <div class="phead"><h2 id="hPerfTitle">الحاصلون على 100% في الانضباط</h2><div class="row no-print"><button class="btn small" type="button" id="hPerfAll">تحديد الكل</button><button class="btn small" type="button" id="hPerfNone">إلغاء الكل</button><button class="btn small" type="button" id="hPerfPrint">طباعة الكشف</button><button class="btn small primary" type="button" id="hPerfCerts">طباعة شهادات المختارين</button></div></div>
+      <p class="note" id="hPerfMeta"></p>
+      <div class="hunits" id="hPerfUnits"></div>
     </section>
     <section class="panel" id="hCatPanel" hidden aria-labelledby="hCatTitle">
       <div class="phead"><h2 id="hCatTitle">المتميزون في كل قسم</h2><p id="hCatSub"></p></div>
@@ -2105,7 +2116,7 @@ function certHTML(w) {
     <div class="pat" style="background-image:${PAT}"></div>
     <div class="frame"></div>
     <div class="corner tr">${STAR("#fff", "#b08a3e")}</div><div class="corner tl">${STAR("#fff", "#b08a3e")}</div><div class="corner br">${STAR("#fff", "#b08a3e")}</div><div class="corner bl">${STAR("#fff", "#b08a3e")}</div>
-    <div class="seal g${w.r.rank <= 3 ? w.r.rank : 0}">${SEAL}<div class="disc"><small>المركز</small><span>${ordinal(w.r.rank)}</span></div></div>
+    <div class="seal g${w.r.rank <= 3 ? w.r.rank : 0}">${SEAL}<div class="disc">${w.seal ? `<small>${esc(w.seal[0])}</small><span>${esc(w.seal[1])}</span>` : `<small>المركز</small><span>${ordinal(w.r.rank)}</span>`}</div></div>
     <div class="inner">
       <div class="top">
         <div class="r">المملكة العربية السعودية<br>وزارة التعليم${c.dept ? "<br>" + esc(c.dept) : ""}<br>${esc(school)}</div>
@@ -2626,6 +2637,8 @@ $("tmExit").onclick = async () => {
 };
 
 /* ================= التكريم الشهري ================= */
+/* نسبة الانضباط الموزونة: 80% للحضور + 20% لعدم التأخر، ويُخصم كل غياب وتأخر ولو بعذر */
+const attW = (a) => a && a.days ? 80 * Math.max(0, a.days - a.absent - (a.absExc || 0)) / a.days + 20 * Math.max(0, a.days - (a.late || 0)) / a.days : null;
 const HCAT = [
   { k: "beh", t: "السلوك المتميز", short: "سلوك", cert: "السلوك المتميز" },
   { k: "att", t: "المواظبة والانضباط", short: "مواظبة", cert: "المواظبة والانضباط" },
@@ -2642,7 +2655,7 @@ function honorData() {
   const tm = (t) => t ? (+t.split(":")[0] * 60 + +t.split(":")[1]) : 0;
   const sc = {
     beh: (s) => { const g = F.em.got.get(s.sid); return g ? Math.min(100, 100 * g.score / goal()) : 0; },
-    att: (s) => { const a = attOf(F.am, s.sid); if (!a) return 0; const v = a.days ? 100 * (a.days - a.absent - 0.5 * (a.late || 0)) / a.days : 100 - 5 * a.absent; return Math.max(0, v) - tm(a.time) / 1e5; },
+    att: (s) => { const a = attOf(F.am, s.sid); if (!a) return 0; const w = attW(a), v = w != null ? w : 100 - 5 * a.absent; return Math.max(0, v) - tm(a.time) / 1e5; },
     plat: (s) => { const x = F.pm.bySid.get(s.sid); return x ? Math.min(100, x.p) : 0; },
     res: (s) => { const g = resOf(F.gm.bySid.get(s.sid)); return g && g.pct != null ? g.pct : 0; },
     proj: (s) => { const x = F.jm.bySid.get(s.sid); return x ? 100 * x.d.length / ((x.d.length + x.m.length) || 1) : 0; }
@@ -2678,7 +2691,7 @@ function honorCert(r, sc2, cat) {
 }
 function renderHonor() {
   const D = honorData(), H = D.H, any = Object.values(D.avail).some(Boolean);
-  $("honorEmpty").hidden = any; ["hSet", "hAll", "hCatPanel"].forEach((id) => $(id).hidden = !any);
+  $("honorEmpty").hidden = any; ["hSet", "hAll", "hCatPanel", "hPerf"].forEach((id) => $(id).hidden = !any);
   if (!any) return;
   $("hLabel").value = H.label; $("hScope").value = H.scope; $("hTop").value = String(H.top); $("hStrict").checked = !!H.strict;
   $("hCats").innerHTML = HCAT.map((c) => `<label class="${D.avail[c.k] ? "" : "off"}" title="${D.avail[c.k] ? "" : "لم يُرفع تقرير هذا القسم"}"><input type="checkbox" data-hc="${c.k}" ${D.avail[c.k] ? "" : "disabled"} ${D.avail[c.k] && H.cats[c.k] !== false ? "checked" : ""}> ${c.t}</label>`).join("");
@@ -2691,7 +2704,33 @@ function renderHonor() {
   $("hCatSub").textContent = `${H.scope === "school" ? "أوائل المدرسة" : "أوائل كل صف"} في كل قسم على حدة.`;
   $("hBoards").innerHTML = D.boards.map((b) => `<div class="hboard"><h3>${esc(b.c.t)}</h3>${b.units.filter(tabOk).map((u) => `${b.units.filter(tabOk).length > 1 ? `<h4>${esc(u.name)}</h4>` : ""}${u.win.map((r) => rowH(r, H.scope === "school" ? "school" : "grade", b.c)).join("")}`).join("")}</div>`).join("");
   $("printhead").textContent = (state.school ? state.school + " · " : "") + "تكريم الطلاب المتميزين · " + (H.label || "");
+  renderPerf();
 }
+function perfData() {
+  const F = followData(true); if (!F.am) return null;
+  const H = HS(), off = H.p100off || {}, order = gradeOrder(), m = new Map();
+  state.students.forEach((s) => { const a = attOf(F.am, s.sid), w = attW(a); if (w == null || w < 100) return; const k = s.grade + "|" + s.cls; (m.get(k) || m.set(k, []).get(k)).push(s); });
+  const units = Array.from(m.entries()).sort((a, b) => order.indexOf(a[0].split("|")[0]) - order.indexOf(b[0].split("|")[0]) || (+(a[0].split("|")[1] || 0) - +(b[0].split("|")[1] || 0)))
+    .map(([k, l]) => ({ k, g: k.split("|")[0], name: shortGrade(k.split("|")[0]) + " / " + k.split("|")[1], list: l.sort((x, y) => x.name.localeCompare(y.name, "ar")) }));
+  return { off, units, all: units.flatMap((u) => u.list) };
+}
+function renderPerf() {
+  const P = perfData(); $("hPerf").hidden = !P; if (!P) return;
+  const tabOk = (u) => !view.tab || u.g === view.tab, U = P.units.filter(tabOk), all = U.flatMap((u) => u.list), sel = all.filter((s) => !P.off[s.sid]).length;
+  $("hPerfMeta").textContent = all.length ? `${all.length} طالباً لم يغيبوا ولم يتأخروا أي يوم (الحضور 80% + عدم التأخر 20%، ويُخصم الغياب والتأخر ولو بعذر). المختارون للتكريم: ${sel}. ألغِ تحديد من لا تريد تكريمه.` : "لا يوجد طلاب حصلوا على 100% في هذا النطاق.";
+  $("hPerfUnits").innerHTML = U.map((u) => `<div class="hunit"><h3>${esc(u.name)} · ${u.list.length}</h3>${u.list.map((s) => `<label class="hprow${P.off[s.sid] ? " hp-off" : ""}"><input type="checkbox" class="no-print" data-hp="${esc(s.sid)}" ${P.off[s.sid] ? "" : "checked"}><span>${esc(s.name)}</span></label>`).join("")}</div>`).join("");
+}
+$("hPerfUnits").addEventListener("change", (e) => { const id = e.target.dataset.hp; if (!id) return; const H = HS(); H.p100off = H.p100off || {}; if (e.target.checked) delete H.p100off[id]; else H.p100off[id] = true; save(); renderPerf(); });
+const perfSetAll = (on) => { const P = perfData(); if (!P) return; const H = HS(); H.p100off = H.p100off || {}; P.units.filter((u) => !view.tab || u.g === view.tab).forEach((u) => u.list.forEach((s) => { if (on) delete H.p100off[s.sid]; else H.p100off[s.sid] = true; })); save(); renderPerf(); };
+$("hPerfAll").onclick = () => perfSetAll(true);
+$("hPerfNone").onclick = () => perfSetAll(false);
+$("hPerfPrint").onclick = () => { document.body.dataset.print = "h100"; const done = () => { delete document.body.dataset.print; }; window.addEventListener("afterprint", done, { once: true }); window.print(); setTimeout(done, 1000); };
+$("hPerfCerts").onclick = () => {
+  const P = perfData(); if (!P) return; const lab = HS().label || "", lead = (C().signers || []).filter((x) => /مدير|قائد/.test(x.t || ""));
+  const list = P.units.filter((u) => !view.tab || u.g === view.tab).flatMap((u) => u.list).filter((s) => !P.off[s.sid]);
+  printCerts(list.map((s) => ({ signers: [{ t: "الموجه الطلابي", n: state.counselor || "" }].concat(lead.length ? lead : [{ t: "قائد المدرسة", n: "" }]), r: { s, rank: 1 }, g: { g: s.grade }, kind: "x", sub: "المواظبة والانضباط", period: lab, seal: ["انضباط", "100%"],
+    body: `هذه الشهادة لتحقيقه <b>نسبة انضباط <span class="pct">100%</span></b> دون غياب أو تأخر<br>في المواظبة والانضباط${lab ? " خلال " + esc(lab) : ""}` })));
+};
 $("hLabel").addEventListener("change", (e) => { HS().label = S(e.target.value); save(); render(); });
 $("hScope").addEventListener("change", (e) => { HS().scope = e.target.value; save(); render(); });
 $("hTop").addEventListener("change", (e) => { HS().top = +e.target.value; save(); render(); });
