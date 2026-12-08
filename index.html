@@ -3405,7 +3405,7 @@ async function drawReport(info) {
   };
   if (info.att) {
     const A = info.att, ok = A.absent < A.th && !(A.late != null && A.late >= A.lth);
-    const sub = [A.absExc ? "منها " + dayW(A.absExc) + " بعذر" : "", A.late ? "تأخر " + dayW(A.late) : "", A.time ? "متوسط وقت الحضور " + A.time + " ص" : ""].filter(Boolean).join(" · ") || (A.days ? "من أصل " + A.days + " يوماً دراسياً" : "");
+    const AW = attW(A), sub = [AW != null ? "نسبة الحضور " + +fmt1(A.pct) + "% · نسبة الانضباط " + +fmt1(AW) + "%" : "", A.absExc ? "منها " + dayW(A.absExc) + " بعذر" : "", A.late ? "تأخر " + dayW(A.late) : "", A.time ? "متوسط وقت الحضور " + A.time + " ص" : ""].filter(Boolean).join(" · ") || (A.days ? "من أصل " + A.days + " يوماً دراسياً" : "");
     row("الحضور والمواظبة", A.absent ? "غاب " + dayW(A.absent) + (A.days ? " من " + A.days : "") : "لم يغب أي يوم", sub, ok, A.pct != null ? (ty) => pctLeft(ty, A.pct, ok) : null);
   }
   const behSub = info.beh ? [info.beh.pos != null ? "درجة السلوك " + info.beh.pos + (info.beh.exc ? " (+" + info.beh.exc + " متميز)" : "") : "", info.beh.att != null ? "درجة المواظبة " + info.beh.att : ""].filter(Boolean).join(" · ") : "";
