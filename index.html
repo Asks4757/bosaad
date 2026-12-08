@@ -2783,23 +2783,23 @@ function parseAttXlsx(sheets) {
     for (let r = 0; r < Math.min(R.length, 25) && hr < 0; r++) {
       const row = R[r] || [], idx = (re) => row.findIndex((v) => re.test(S(v)));
       const n = idx(/^اسم الطالب$/), a = idx(/^(غائب|الغياب|أيام الغياب|عدد أيام الغياب)$/);
-      if (n >= 0 && a >= 0) { hr = r; C = { n, a, g: idx(/^الصف$/), c: idx(/^الفصل$/), l: idx(/^(متأخر|التأخر|أيام التأخر)$/), ae: idx(/^(غائب بعذر|الغياب بعذر)$/), le: idx(/^(متأخر بعذر|التأخر بعذر)$/), d: idx(/تواريخ الغياب/), id: idx(/السجل|الهوية|رقم الطالب/) }; }
+      if (n >= 0 && a >= 0) { hr = r; C = { n, a, g: idx(/^الصف$/), c: idx(/^الفصل$/), l: idx(/^(متأخر|التأخر|أيام التأخر)$/), ae: idx(/^(غائب بعذر|الغياب بعذر)$/), le: idx(/^(متأخر بعذر|التأخر بعذر)$/), d: idx(/تواريخ الغياب/), p: idx(/^(حاضر|الحضور|أيام الحضور)$/), id: idx(/السجل|الهوية|رقم الطالب/) }; }
     }
     if (hr < 0) continue;
     let from = "", to = "", days = null;
-    for (let r = 0; r < hr; r++) (R[r] || []).forEach((v) => { const t = S(v), m = t.match(/(\d{4}-\d{2}-\d{2})\D+(\d{4}-\d{2}-\d{2})/), d = t.match(/أيام الدراسة\s*:?\s*(\d+)/); if (m && !from) { from = m[1]; to = m[2]; } if (d) days = +d[1]; });
+    for (let r = 0; r < hr; r++) (R[r] || []).forEach((v) => { const t = S(v), m = t.match(/(\d{4}-\d{2}-\d{2})\D+(\d{4}-\d{2}-\d{2})/), d = t.match(/أيام الدراسة\s*:?\s*(\d+)/) || t.match(/(\d+)\s*(?:يوم|أيام)\s*دراسي/); if (m && !from) { from = m[1]; to = m[2]; } if (d) days = +d[1]; });
     const num = (row, i) => i >= 0 ? (+S(row[i]) || 0) : 0, rows = [];
     for (let r = hr + 1; r < R.length; r++) {
       const row = R[r] || [], name = S(row[C.n]); if (!name || !/[\u0600-\u06FFA-Za-z]/.test(name)) continue;
       const dates = C.d >= 0 ? (S(row[C.d]).match(/\d{4}-\d{2}-\d{2}/g) || []).sort() : null;
-      rows.push({ id: C.id >= 0 ? cleanId(row[C.id]) : "", n: name, grade: C.g >= 0 ? S(row[C.g]) : "", cls: C.c >= 0 ? S(row[C.c]) : "", absent: num(row, C.a), late: num(row, C.l), absExc: num(row, C.ae), lateExc: num(row, C.le), dates });
+      rows.push({ id: C.id >= 0 ? cleanId(row[C.id]) : "", n: name, grade: C.g >= 0 ? S(row[C.g]) : "", cls: C.c >= 0 ? S(row[C.c]) : "", absent: num(row, C.a), late: num(row, C.l), absExc: num(row, C.ae), lateExc: num(row, C.le), present: C.p >= 0 && S(row[C.p]) !== "" ? num(row, C.p) : null, dates });
     }
     if (!rows.length) continue;
     const hasDates = C.d >= 0, sd = hasDates ? Array.from(new Set(rows.flatMap((r) => r.dates || []))).sort() : [];
     if (!days) days = sd.length || null;
     const pos = new Map(sd.map((d, i) => [d, i]));
     rows.forEach((r) => {
-      r.present = days ? Math.max(0, days - r.absent - r.absExc - r.late - r.lateExc) : 0;
+      if (r.present == null) r.present = days ? Math.max(0, days - r.absent - r.absExc - r.late - r.lateExc) : 0;
       if (!r.dates || !r.dates.length) return;
       let best = 1, cur = 1; for (let i = 1; i < r.dates.length; i++) { if (pos.get(r.dates[i]) === pos.get(r.dates[i - 1]) + 1) { cur++; best = Math.max(best, cur); } else cur = 1; }
       r.streak = best; r.last = r.dates[r.dates.length - 1];
